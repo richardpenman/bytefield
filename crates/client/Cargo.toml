@@ -32,6 +32,10 @@ bevy = { version = "0.20", default-features = false, features = [
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 
 # (native only: mimalloc is C, and a browser page has no process to `_exit`)
+# in a browser: Bevy's web support and WebGL2 (what every browser has; WebGPU is not everywhere yet)
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+bevy = { version = "0.20", default-features = false, features = ["web", "webgl2"] }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 mimalloc = { version = "0.1", default-features = false }
 # _exit: leaving without the driver's exit handlers (main.rs, quit_now)
