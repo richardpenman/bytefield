@@ -1102,7 +1102,7 @@ impl Trees {
 /// A mesh's TEXTUREFACTOR in the terrain's shadow for the shader of the fixed
 /// light (`envmap.wesl`): how much each channel is below 255, so that a mesh without a tag is as lit as it gets.
 pub fn shade_tag(factor: [u8; 3]) -> bevy::mesh::MeshTag {
-    bevy::mesh::MeshTag { value: factor.iter().enumerate().map(|(k, &c)| ((255 - c) as u32) << (8 * k)).sum() }
+    bevy::mesh::MeshTag::new(factor.iter().enumerate().map(|(k, &c)| ((255 - c) as u32) << (8 * k)).sum())
 }
 
 /// Each standard mesh's box (min, max) from its `.sm`, read once (`None`: no such file).
