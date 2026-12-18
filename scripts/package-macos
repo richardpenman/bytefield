@@ -1,0 +1,60 @@
+#!/bin/bash
+# The zip for macOS (Apple silicon and Intel in one), from the public tree only: Bytefield.app (the client), the server, the
+# content tool and the texts. No game data.
+#   scripts/package-macos [out_dir]        builds (`dist` profile, its own target dir) and leaves bytefield-<version>-macos.zip
+# Runs on a Mac (as in the CI) with Xcode's command line tools (`xcode-select --install`) and both Rust targets
+# (`rustup target add aarch64-apple-darwin x86_64-apple-darwin`). The binaries are universal (lipo) and the app is signed
+# ad hoc: it is not notarised, so the first start goes through Gatekeeper (System Settings → Privacy & Security → Open
+# Anyway). The twin of scripts/package-linux.
+set -u
+here=$(cd "$(dirname "$0")/.." && pwd)
+
+out=${1:-$here}; mkdir -p "$out"; out=$(cd "$out" && pwd)
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$here/Cargo.toml" | head -1)
+target=${CARGO_TARGET_DIR:-$here/target/package}
+cd "$here" || exit 1
+# (where it was built stays out of the binaries; no symbols, as the Linux one is stripped)
+flags="--remap-path-prefix=$HOME=/build --remap-path-prefix=$here=/src -C strip=symbols"
+# (11.0: the oldest macOS that runs on Apple silicon; the Intel half asks for the same)
+export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-11.0}
+arches="aarch64-apple-darwin x86_64-apple-darwin"
+for a in $arches; do
+    RUSTFLAGS="$flags" CARGO_TARGET_DIR=$target \
+        cargo build --profile dist --target "$a" -p bytefield-client -p bytefield-server -p bytefield-content || exit 1
+done
+name=bytefield-$version-macos
+t=$(mktemp -d "$out/package.XXXXXX"); trap 'rm -rf "$t"' EXIT
+mkdir "$t/$name"
+app=$t/$name/Bytefield.app
+mkdir -p "$app/Contents/MacOS"
+universal() { lipo -create $(for a in $arches; do echo "$target/$a/dist/$1"; done) -output "$2" || exit 1; }
+universal bytefield "$app/Contents/MacOS/bytefield"
+universal bytefield-server "$t/$name/bytefield-server"
+universal bytefield-content "$t/$name/bytefield-content"
+cat > "$app/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>Bytefield</string>
+    <key>CFBundleDisplayName</key><string>Bytefield</string>
+    <key>CFBundleIdentifier</key><string>io.github.revival-forge.bytefield</string>
+    <key>CFBundleExecutable</key><string>bytefield</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>$version</string>
+    <key>CFBundleVersion</key><string>$version</string>
+    <key>LSMinimumSystemVersion</key><string>$MACOSX_DEPLOYMENT_TARGET</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.action-games</string>
+    <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+EOF
+plutil -lint "$app/Contents/Info.plist" > /dev/null || exit 1
+# (ad hoc: Apple silicon runs nothing unsigned, and a bundle signed as a whole is what Gatekeeper's "Open Anyway" expects)
+for f in "$t/$name/bytefield-server" "$t/$name/bytefield-content" "$app"; do codesign --force --sign - "$f" || exit 1; done
+cp README.md README.es.md LICENSE CREDITS.md NOTICE AUTHORS CONTRIBUTING.md docs/commands.md docs/user/macos.md "$t/$name/" || exit 1
+[ -e THIRD_PARTY.md ] && cp THIRD_PARTY.md "$t/$name/"
+rm -f "$out/$name.zip"
+# (ditto keeps the bundle's signature and modes, which a plain zip may not)
+(cd "$t" && ditto -c -k --keepParent "$name" "$out/$name.zip") || exit 1
+echo "$out/$name.zip"

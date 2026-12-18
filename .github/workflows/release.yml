@@ -1,0 +1,83 @@
+# A pre-release for every push: the Linux, Windows and macOS packages of that commit, made by the same scripts as by hand
+# (docs/user/building.md, "Packages"), attached to a release tagged build-<short commit>. No game data.
+name: release
+on: [push, workflow_dispatch]
+concurrency:
+  group: release-${{ github.sha }}
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+      # linked against glibc 2.31 with zig, so that it runs on older distributions than the runner's
+      - run: |
+          curl -sSfL https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz | tar -xJ -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/zig-x86_64-linux-0.15.2" >> "$GITHUB_PATH"
+          cargo install cargo-zigbuild --locked
+      - run: GLIBC=2.31 scripts/package-linux dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-linux
+          path: dist/*.tar.gz
+          retention-days: 3
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - shell: bash
+        run: scripts/package-windows dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-windows
+          path: dist/*.zip
+          retention-days: 3
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - run: scripts/package-macos dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-macos
+          path: dist/*.zip
+          retention-days: 3
+  publish:
+    needs: [linux, windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: release-*
+          path: packages
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          BRANCH: ${{ github.ref_name }}
+          SUBJECT: ${{ github.event.head_commit.message }}
+        run: |
+          short=${SHA:0:7}
+          {
+            echo "Packages of commit $short on \`$BRANCH\`: ${SUBJECT%%$'\n'*}"
+            echo
+            echo "No game data: Bytefield plays with your own copy of Battlefield 1942."
+            echo "macOS: the app is not notarised. On first start, System Settings → Privacy & Security → Open Anyway."
+          } > notes.md
+          gh release delete "build-$short" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "build-$short" packages/* --target "$SHA" --prerelease \
+            --title "Build $short ($BRANCH)" --notes-file notes.md
