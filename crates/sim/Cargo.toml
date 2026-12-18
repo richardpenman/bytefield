@@ -21,6 +21,10 @@ rerecast = { version = "=1.0.0", default-features = false, features = ["std", "l
 glam = "0.33"
 libm = "0.2"
 
+# the browser's clock (`platform::Instant`): std's panics in a wasm32 page
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-time = "1"
+
 [features]
 default = []
 # a sampling profiler for examples/bots (`BOTS_PROF=<out.txt>`), without perf and without root
