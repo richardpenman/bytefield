@@ -1,0 +1,300 @@
+#!/usr/bin/env python3
+"""A free test pack: a small level Bytefield can load and play without the game's data.
+
+    scripts/make-testpack <out_dir>        writes <out_dir>/Mods/bf1942/... (loose files, no archives)
+
+Everything in it is made here, from nothing: no file of the game or of a mod is read or copied. It is a stand-in for the
+game's base mod (`Mods/bf1942`), so that the first screen finds it as an install and the client, the dedicated server
+and the headless tools can run a round with it: a 512 m terrain with hills, buildings with collision, two teams of
+soldiers with a rifle, three flags in conquest, bots, and the damage tables that make hits count. It looks like
+nothing yet (no textures, no soldiers' meshes): it is for checks, not for play.
+
+Python 3 only, no other dependency.
+"""
+import math
+import os
+import struct
+import sys
+
+LEVEL = "TestLevel"
+WORLD = 512          # metres, a side of the terrain
+GRID = 256           # heightmap side; a power of two, WORLD a multiple of it
+BASE_RAW = 5120      # ~20 m over the sea floor (a raw 0 is the sea floor)
+
+
+def write(root, rel, data):
+    path = os.path.join(root, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    mode = "wb" if isinstance(data, (bytes, bytearray)) else "w"
+    with open(path, mode, **({} if mode == "wb" else {"newline": "\n"})) as f:
+        f.write(data)
+
+
+# --- terrain -----------------------------------------------------------------------------------------------------------
+
+def height(x, z):
+    """The terrain's height in metres at (x, z): rolling hills, flat around the flags."""
+    h = 20.0 + 4.0 * math.sin(x / 41.0) * math.cos(z / 37.0) + 2.5 * math.sin((x + 2 * z) / 23.0)
+    for fx, fz in FLAGS.values():
+        d = math.hypot(x - fx, z - fz)
+        if d < 40:
+            t = max(0.0, (d - 20) / 20)
+            h = 20.0 + (h - 20.0) * t
+    return h
+
+
+def heightmap():
+    # raw / 65536 * 256 * yScale metres, yScale 1; rows along z, columns along x (as the reader's index)
+    cell = WORLD / GRID
+    out = bytearray()
+    for j in range(GRID):
+        for i in range(GRID):
+            raw = round(height(i * cell, j * cell) / 256 * 65536)
+            out += struct.pack("<H", max(1, min(65535, raw)))
+    return bytes(out)
+
+
+# --- meshes (.sm, StandardMesh version 9) ------------------------------------------------------------------------------
+
+def box_geometry(hx, hy, hz):
+    """A box standing on its base (y from 0 to 2 hy), centred in x and z: its 8 corners and 12 outward triangles."""
+    v = [(sx * hx, (sy + 1) * hy, sz * hz) for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)]
+    # corner index = 4 sx + 2 sy + sz (each 0 or 1)
+    quads = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    tris = []
+    for a, b, c, d in quads:
+        tris += [(a, b, c), (a, c, d)]
+    return v, tris
+
+
+def normal(a, b, c):
+    u = [b[i] - a[i] for i in range(3)]
+    w = [c[i] - a[i] for i in range(3)]
+    n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]
+    length = math.sqrt(sum(x * x for x in n)) or 1.0
+    return [x / length for x in n]
+
+
+def outward(v, tris):
+    """The triangles turned so that each normal points away from the box's centre."""
+    centre = [sum(p[i] for p in v) / len(v) for i in range(3)]
+    out = []
+    for t in tris:
+        a, b, c = (v[k] for k in t)
+        n = normal(a, b, c)
+        mid = [(a[i] + b[i] + c[i]) / 3 - centre[i] for i in range(3)]
+        out.append(t if sum(n[i] * mid[i] for i in range(3)) > 0 else (t[0], t[2], t[1]))
+    return out
+
+
+def sm(v, tris, material_name="box", material=0):
+    """A StandardMesh: one collision mesh (a single-leaf BSP over every face) and one LOD with one material."""
+    tris = outward(v, tris)
+    lo = [min(p[i] for p in v) for i in range(3)]
+    hi = [max(p[i] for p in v) for i in range(3)]
+    col = bytearray(bytes([0xFA, 0xC2, 0x97, 0xEB]) + struct.pack("<I", 5))
+    col += struct.pack("<I", len(v))
+    for p in v:
+        col += struct.pack("<3fHH", *p, material, 0)
+    col += struct.pack("<I", len(tris))
+    for t in tris:
+        col += struct.pack("<4H", *t, material)
+    col += struct.pack("<II", 0, 1)
+    col += struct.pack("<I", len(tris))
+    for t in tris:
+        col += struct.pack("<3fI3II", *normal(*(v[k] for k in t)), 0, *t, material)
+    # the root node: a plane through the centre (unused: a node with faces is a leaf), every face, no children
+    col += struct.pack("<3f3fI", *[(lo[i] + hi[i]) / 2 for i in range(3)], 0.0, 1.0, 0.0, len(tris))
+    col += struct.pack(f"<{len(tris)}I", *range(len(tris)))
+    col += bytes([0, 0])
+    out = bytearray(struct.pack("<I", 9) + bytes(4) + struct.pack("<6f", *lo, *hi))
+    out += struct.pack("<I", 1) + struct.pack("<I", len(col)) + col
+    # the visible mesh: flat-shaded, each triangle its own three vertices, uv from the face's plane
+    verts, idx = bytearray(), []
+    for t in tris:
+        a, b, c = (v[k] for k in t)
+        n = normal(a, b, c)
+        axis = max(range(3), key=lambda i: abs(n[i]))
+        uv_axes = [i for i in range(3) if i != axis]
+        for p in (a, b, c):
+            idx.append(len(idx))
+            verts += struct.pack("<8f", *p, *n, p[uv_axes[0]] / 4, p[uv_axes[1]] / 4)
+    name = material_name.encode()
+    out += struct.pack("<I", 1)  # LODs
+    out += struct.pack("<I", 1)  # materials
+    out += struct.pack("<I", len(name)) + name + bytes(12)
+    out += struct.pack("<6I", 4, 0, 32, len(idx), len(idx), 0)
+    out += verts + struct.pack(f"<{len(idx)}H", *idx)
+    return bytes(out)
+
+
+# --- the soldier's skeleton (.ske) -------------------------------------------------------------------------------------
+
+# name, parent, offset from the parent (x right, y forward, -z up: the root matrix maps a file's (x, y, z) to the
+# soldier's (x, height - z, y), skeleton.rs), the collision radius (compared with a squared distance: these are squared
+# metres, so 0.09 is a capsule 0.3 m thick) or None
+BONES = [
+    ("Bip01", None, (0, 0, 0), None),
+    ("Bip01 Pelvis", "Bip01", (0, 0, 0), 0.06),
+    ("Bip01 Spine", "Bip01 Pelvis", (0, 0, -0.25), 0.09),
+    ("Bip01 Neck", "Bip01 Spine", (0, 0, -0.35), None),
+    ("Bip01 Head", "Bip01 Neck", (0, 0, -0.15), 0.03),
+    ("Bip01 L Thigh", "Bip01 Pelvis", (-0.1, 0, 0.05), 0.03),
+    ("Bip01 L Calf", "Bip01 L Thigh", (0, 0, 0.42), 0.02),
+    ("Bip01 L Foot", "Bip01 L Calf", (0, 0, 0.42), None),
+    ("Bip01 R Thigh", "Bip01 Pelvis", (0.1, 0, 0.05), 0.03),
+    ("Bip01 R Calf", "Bip01 R Thigh", (0, 0, 0.42), 0.02),
+    ("Bip01 R Foot", "Bip01 R Calf", (0, 0, 0.42), None),
+    ("Bip01 L UpperArm", "Bip01 Neck", (-0.2, 0, 0.05), 0.02),
+    ("Bip01 L Forearm", "Bip01 L UpperArm", (0, 0.1, 0.25), 0.02),
+    ("Bip01 R UpperArm", "Bip01 Neck", (0.2, 0, 0.05), 0.02),
+    ("Bip01 R Forearm", "Bip01 R UpperArm", (0, 0.1, 0.25), 0.02),
+    ("Bip01 R Hand", "Bip01 R Forearm", (0, 0.1, 0.2), None),
+]
+
+
+def ske():
+    index = {name: k for k, (name, *_) in enumerate(BONES)}
+    out = bytearray(struct.pack("<II", 1, len(BONES)))
+    for name, parent, (tx, ty, tz), _ in BONES:
+        b = name.encode() + b"\0"
+        out += struct.pack("<H", len(b)) + b
+        out += struct.pack("<h", -1 if parent is None else index[parent])
+        out += struct.pack("<12f", 1, 0, 0, tx, 0, 1, 0, ty, 0, 0, 1, tz)
+    return bytes(out)
+
+
+# --- the scripts -------------------------------------------------------------------------------------------------------
+
+FLAGS = {"cp_axis": (96, 256), "cp_middle": (256, 256), "cp_allies": (416, 256)}
+BUILDINGS = [(236, 226, 0), (276, 290, 90), (200, 300, 30), (316, 212, 0), (256, 160, 45), (256, 352, 0), (170, 230, 0), (342, 282, 0)]
+MATERIAL_BULLET = 50
+
+GAME_INIT = """rem the free test pack's game settings (scripts/make-testpack)
+"""
+
+MATERIALS = f"""rem made-up values for the free test pack, not from any game
+MaterialManager.defaultDamageMod 1
+MaterialManager.material 0
+MaterialManager.materialFriction 0.8
+MaterialManager.materialElasticity 0.1
+MaterialManager.materialResistance 1
+MaterialManager.material 41
+MaterialManager.materialFriction 0.8
+MaterialManager.materialElasticity 0
+MaterialManager.materialResistance 1
+MaterialManager.material {MATERIAL_BULLET}
+MaterialManager.materialDamage 25
+MaterialManager.materialFriction 0.5
+MaterialManager.materialElasticity 0
+MaterialManager.materialResistance 1
+"""
+
+ANIMATION_STATES = """rem the soldier's movement: one state, at its default speed (no animations yet)
+AnimationStateMachine.createState Lb_Stand
+"""
+
+
+def soldier(name):
+    lines = [f"ObjectTemplate.create BFSoldier {name}",
+             "ObjectTemplate.hasArmor 1",
+             "ObjectTemplate.hitPoints 100",
+             "ObjectTemplate.maxHitPoints 100",
+             "ObjectTemplate.createSkeleton animations/testsoldier.ske"]
+    for bone, parent, _, r in BONES:
+        if r is not None and parent is not None:
+            lines.append(f"ObjectTemplate.setSkeletonCollisionBone {bone.replace(' ', '_')} {r} 0 41")
+    return "\n".join(lines) + "\n"
+
+
+OBJECTS = "rem made-up objects for the free test pack (scripts/make-testpack)\n\n" + soldier("GermanSoldier") + "\n" + soldier("USSoldier") + f"""
+ObjectTemplate.create Projectile TestBullet
+ObjectTemplate.material {MATERIAL_BULLET}
+ObjectTemplate.timeToLive 2
+
+ObjectTemplate.create HandFireArms TestRifle
+ObjectTemplate.projectileTemplate TestBullet
+ObjectTemplate.velocity 600
+ObjectTemplate.magSize 10
+ObjectTemplate.numOfMag 6
+ObjectTemplate.roundOfFire 4
+ObjectTemplate.reloadTime 2
+
+ObjectTemplate.create Kit TestKit
+ObjectTemplate.addTemplate TestRifle
+
+GeometryTemplate.create StandardMesh test_building_m
+GeometryTemplate.file test_building
+ObjectTemplate.create SimpleObject TestBuilding
+ObjectTemplate.geometry test_building_m
+ObjectTemplate.setHasCollisionPhysics 1
+"""
+
+
+def level_init():
+    return f"""rem the free test pack's level (scripts/make-testpack)
+run Init/Terrain
+game.setActiveCombatArea 32 32 448 448
+"""
+
+
+TERRAIN = f"""GeometryTemplate.create PatchTerrain TestTerrain
+GeometryTemplate.file bf1942/levels/{LEVEL}/Heightmap
+GeometryTemplate.worldSize {WORLD}
+GeometryTemplate.yScale 1
+GeometryTemplate.waterLevel 0
+"""
+
+
+def conquest():
+    out = ["rem conquest on the free test pack: a base for each team and a flag between them",
+           "game.setNumberOfTickets 1 100", "game.setNumberOfTickets 2 100",
+           "game.setTicketLostPerMin 1 2", "game.setTicketLostPerMin 2 2"]
+    for team in (1, 2):
+        for k in range(5):
+            out.append(f"game.setKit {team} {k} TestKit")
+    teams = {"cp_axis": 1, "cp_middle": 0, "cp_allies": 2}
+    groups = {"cp_axis": 1, "cp_middle": 3, "cp_allies": 2}
+    for cp, (x, z) in FLAGS.items():
+        out += [f"ObjectTemplate.create ControlPoint {cp}", f"ObjectTemplate.team {teams[cp]}",
+                f"ObjectTemplate.spawnGroupId {groups[cp]}", "ObjectTemplate.radius 12", "ObjectTemplate.areaValue 100",
+                f"ObjectTemplate.unableToChangeTeam {1 if teams[cp] else 0}",
+                f"Object.create {cp}", f"Object.absolutePosition {x}/{height(x, z):.2f}/{z}"]
+        sp = f"sp_{cp}"
+        out += [f"ObjectTemplate.create SpawnPoint {sp}", f"ObjectTemplate.setGroup {groups[cp]}"]
+        for dx, dz in ((-8, -8), (8, -8), (-8, 8), (8, 8), (0, -12), (0, 12)):
+            px, pz = x + dx, z + dz
+            out += [f"Object.create {sp}", f"Object.absolutePosition {px}/{height(px, pz):.2f}/{pz}"]
+    return "\n".join(out) + "\n"
+
+
+def static_objects():
+    out = ["rem the free test pack's buildings"]
+    for x, z, yaw in BUILDINGS:
+        out += ["Object.create TestBuilding", f"Object.absolutePosition {x}/{height(x, z) - 0.3:.2f}/{z}", f"Object.rotation {yaw}/0/0"]
+    return "\n".join(out) + "\n"
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    root = os.path.join(sys.argv[1], "Mods", "bf1942")
+    lvl = f"bf1942/levels/{LEVEL}"
+    write(root, "init.con", "rem the free test pack (scripts/make-testpack): no data of the game\ngame.addModPath Mods/bf1942/\n")
+    write(root, "bf1942/game/init.con", GAME_INIT)
+    write(root, "bf1942/game/MaterialManagerSettings.con", MATERIALS)
+    write(root, "animations/animationstates.con", ANIMATION_STATES)
+    write(root, "animations/testsoldier.ske", ske())
+    write(root, "objects/testpack.con", OBJECTS)
+    v, t = box_geometry(4, 3, 5)
+    write(root, "standardmesh/test_building.sm", sm(v, t, "test_building"))
+    write(root, f"{lvl}/init.con", level_init())
+    write(root, f"{lvl}/Init/Terrain.con", TERRAIN)
+    write(root, f"{lvl}/Heightmap.raw", heightmap())
+    write(root, f"{lvl}/GameTypes/Conquest.con", conquest())
+    write(root, f"{lvl}/StaticObjects.con", static_objects())
+    print(root)
+
+
+if __name__ == "__main__":
+    main()
