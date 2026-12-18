@@ -170,10 +170,13 @@ fn flag(g: &Game, cache: &mut Cache, images: &mut Assets<Image>, team: usize) ->
     cache.texture(&sim.world.vfs, &format!("menu/Texture/{stem}"), images)
 }
 
-fn setup(mut commands: Commands, g: Res<Game>, mut cache: ResMut<Cache>, mut images: ResMut<Assets<Image>>, briefing: Res<Briefing>, old: Query<Entity, With<Screen>>, mut fonts: ResMut<crate::bmfont::BmFonts>, mut made: Local<bool>) {
-    if *made && !g.is_added() {
+fn setup(mut commands: Commands, windows: Query<&Window>, mut scale: Local<f32>, g: Res<Game>, mut cache: ResMut<Cache>, mut images: ResMut<Assets<Image>>, briefing: Res<Briefing>, old: Query<Entity, With<Screen>>, mut fonts: ResMut<crate::bmfont::BmFonts>, mut made: Local<bool>) {
+    // (the lines are wrapped at the window's scale: made again when it changes)
+    let s = windows.single().map_or(1.0, |w| (w.width() / 800.0).min(w.height() / 600.0).max(0.1));
+    if *made && !g.is_added() && *scale == s {
         return;
     }
+    *scale = s;
     *made = true;
     for e in &old {
         commands.entity(e).despawn();
@@ -201,9 +204,9 @@ fn setup(mut commands: Commands, g: Res<Game>, mut cache: ResMut<Cache>, mut ima
     let flags = [flag(&g, &mut cache, &mut images, 0), flag(&g, &mut cache, &mut images, 1)];
     let objectives_text = mode_text.map_or_else(|| menu_text("game.setMultiplayerBriefingObjectives"), |k| t(k));
     let font = fonts.get(&world.vfs, "standard6", &mut images);
-    let objectives = font.as_ref().map_or_else(Vec::new, |f| crate::bmfont::wrap(f, objectives_text.trim(), TEXT_WIDTH));
+    let objectives = font.as_ref().map_or_else(Vec::new, |f| crate::bmfont::wrap(f, objectives_text.trim(), TEXT_WIDTH, s));
     let (comments_y, comments_pitch, comments_most) = COMMENTS;
-    let comments: Vec<Vec<String>> = g.session.sim.rules.welcome.iter().take(comments_most).map(|l| font.as_ref().map_or_else(|| vec![l.clone()], |f| crate::bmfont::wrap(f, l, TEXT_WIDTH))).collect();
+    let comments: Vec<Vec<String>> = g.session.sim.rules.welcome.iter().take(comments_most).map(|l| font.as_ref().map_or_else(|| vec![l.clone()], |f| crate::bmfont::wrap(f, l, TEXT_WIDTH, s))).collect();
     let (x, y) = PANEL;
     commands.spawn((Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() }, GlobalZIndex(11), Screen)).with_children(|c| {
         c.spawn((node(x, y, 512.0, 512.0), image(panel)));
