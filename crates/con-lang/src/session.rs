@@ -67,7 +67,7 @@ impl Host for ModInit {
 
 /// Reads a mod's init.con (`dir` is `Mods/<x>`).
 pub fn mod_init(dir: &Path) -> Result<ModInit, String> {
-    let init = std::fs::read(find_ci(dir, "init.con").ok_or("mod has no init.con")?).map_err(|e| e.to_string())?;
+    let init = bytefield_vfs::fs::read(find_ci(dir, "init.con").ok_or("mod has no init.con")?).map_err(|e| e.to_string())?;
     let fs = OneFile(init);
     let mut it = Interpreter::new(&fs, ModInit::default());
     it.run_file("init.con", &[]);
@@ -83,7 +83,7 @@ impl ScriptFs for OneFile {
 }
 
 pub fn find_ci(dir: &Path, name: &str) -> Option<PathBuf> {
-    std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).find(|p| {
+    bytefield_vfs::fs::read_dir(dir).ok()?.into_iter().find(|p| {
         p.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(name))
     })
 }
@@ -153,7 +153,7 @@ pub fn resolve_mod_path_in(game: &Path, mods_dirs: &[PathBuf], rel: &str) -> Opt
 
 /// The packs of [`overlays`] from now on, in `BYTEFIELD_HD`'s form (empty: none).
 pub fn set_overlays(list: &str) {
-    let v = std::env::split_paths(list).filter(|p| !p.as_os_str().is_empty() && p.is_dir()).collect();
+    let v = bytefield_vfs::fs::split_paths(list).into_iter().filter(|p| !p.as_os_str().is_empty() && p.is_dir()).collect();
     if let Ok(mut o) = OVERLAYS.write() {
         *o = Some(v);
     }
