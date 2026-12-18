@@ -11,7 +11,7 @@
 //! the camera (first/third person), Esc frees the mouse. A `--script` stands for the keys: tick
 //! ranges with what is held in them, for checks without a person in front of the screen.
 
-use std::time::Instant;
+use bevy::platform::time::Instant;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 

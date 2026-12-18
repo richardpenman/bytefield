@@ -105,7 +105,7 @@ impl Maps {
     /// The path maps of a level, already built: building them mid-game cost a step of up to 45 ms each (DC_No_Fly_Zone).
     pub fn prepare(world: &crate::World) -> Arc<Maps> {
         let m = Maps::default();
-        std::thread::scope(|s| {
+        crate::platform::scope(|s| {
             s.spawn(|| {
                 m.infantry.get_or_init(|| Some(Box::new(MeshNav::new(world.navmesh())) as Box<dyn NavBackend>));
                 // (the cover points over the mesh, read or made now and not on a bot's first query mid-round: up to ~0.3 s unmade)

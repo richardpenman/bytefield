@@ -893,7 +893,7 @@ pub fn spawn(world: &World, commands: &mut Commands, meshes: &mut Assets<Mesh>, 
     if g.grass > 0.0
         && let Some((img, cols, rows)) = &mosaic
     {
-        let started = std::time::Instant::now();
+        let started = bevy::platform::time::Instant::now();
         let mut map = bytefield_world::grass::GrassMap::new(lvl, img, bytefield_world::grass::tiles_uv(lvl, [*cols, *rows]));
         let mut cleared = 0;
         for (lo, hi) in footprints {

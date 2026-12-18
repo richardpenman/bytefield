@@ -216,7 +216,7 @@ fn terrain_mask(world: &World, n: usize, params: &Params) -> Vec<u8> {
     let mut out = vec![1u8; n * n];
     let threads = std::thread::available_parallelism().map_or(1, |t| t.get());
     let rows = n.div_ceil(threads).max(1);
-    std::thread::scope(|s| {
+    crate::platform::scope(|s| {
         for (k, chunk) in out.chunks_mut(n * rows).enumerate() {
             s.spawn(move || {
                 for (i, px) in chunk.iter_mut().enumerate() {

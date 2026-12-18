@@ -102,7 +102,7 @@ impl CoverPoints {
         let polys = mesh.polys.len();
         let threads = threads.max(1);
         let chunk = polys.div_ceil(threads).max(1);
-        let parts: Vec<Vec<CoverPoint>> = std::thread::scope(|s| {
+        let parts: Vec<Vec<CoverPoint>> = crate::platform::scope(|s| {
             let hs: Vec<_> = (0..threads).map(|t| s.spawn(move || (t * chunk..((t + 1) * chunk).min(polys)).flat_map(|p| samples(world, mesh, p as u32)).collect::<Vec<_>>())).collect();
             hs.into_iter().map(|h| h.join().unwrap()).collect()
         });
