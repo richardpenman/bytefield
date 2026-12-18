@@ -631,7 +631,7 @@ pub fn render_scale(
                 _ => {
                     // (the picture, and its camera under it: both go together)
                     let picture = commands.spawn((Sprite { image: i.clone(), custom_size: Some(w.size()), ..default() }, RenderLayers::layer(UPSCALE_LAYER), Upscale)).id();
-                    let mut c = commands.spawn((Camera2d, Camera { order: 2, ..default() }, bevy::camera::CompositingSpace::Srgb, Tonemapping::None, bevy::core_pipeline::tonemapping::DebandDither::Disabled, RenderLayers::layer(UPSCALE_LAYER), ChildOf(picture)));
+                    let mut c = commands.spawn((Camera2d, Camera { order: 2, ..default() }, crate::graphics::srgb_compositing(), Tonemapping::None, bevy::core_pipeline::tonemapping::DebandDither::Disabled, RenderLayers::layer(UPSCALE_LAYER), ChildOf(picture)));
                     if g.sharpen > 0.0 && size != full {
                         c.insert(ContrastAdaptiveSharpening { enabled: true, sharpening_strength: g.sharpen, denoise: false });
                     }
@@ -695,6 +695,17 @@ const OIT_SORTED: u32 = 16;
 
 /// metres in a frame that are a jump, not a move (a plane at full speed does some 2)
 const JUMP: f32 = 10.0;
+
+/// A 2D camera's blending in sRGB, as the 2002 game blended its menus and HUD. Not in a browser: WebGL2 cannot view the
+/// main texture in another format (`DownlevelFlags::VIEW_FORMATS`), so there the blending stays Bevy's (linear).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn srgb_compositing() -> bevy::camera::CompositingSpace {
+    bevy::camera::CompositingSpace::Srgb
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn srgb_compositing() {}
+
 
 #[cfg(test)]
 mod tests {

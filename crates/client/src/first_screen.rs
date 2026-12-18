@@ -98,7 +98,7 @@ struct Shot(Option<PathBuf>, u32);
 
 fn setup(mut commands: Commands, screen: Res<Screen>, mut fonts: ResMut<Assets<Font>>) {
     crate::hud::default_font(&mut fonts);
-    commands.spawn((Camera2d, bevy::camera::CompositingSpace::Srgb));
+    commands.spawn((Camera2d, crate::graphics::srgb_compositing()));
     commands.spawn((Text::new(screen.0.lines()), TextFont { font_size: FontSize::Px(20.0), ..default() }, Node { margin: UiRect::all(Val::Px(48.0)), ..default() }, Text2));
 }
 
