@@ -43,6 +43,7 @@ pub mod ladder;
 pub mod mover;
 pub mod navgen;
 pub mod navmesh;
+pub mod platform;
 pub mod obstacle;
 pub mod players;
 pub mod portal;

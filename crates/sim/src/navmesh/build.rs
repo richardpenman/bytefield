@@ -6,7 +6,7 @@ use crate::navgen::NO_GO_MATERIAL;
 use glam::{UVec3, Vec3, Vec3A};
 use rerecast::{AreaType, BuildContoursFlags, DetailNavmesh, HeightfieldBuilder, PolygonNavmesh, TriMesh};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Instant;
+use crate::platform::Instant;
 
 /// An obstacle's collision mesh placed in the world, and whether each face is flat enough to stand on.
 pub(crate) struct Solid {
@@ -187,7 +187,7 @@ pub(crate) fn build(world: &World, solids: &[Solid], p: &Params, threads: usize,
     }
     let next = AtomicUsize::new(0);
     let results = std::sync::Mutex::new(Vec::new());
-    std::thread::scope(|sc| {
+    crate::platform::scope(|sc| {
         for _ in 0..threads.max(1) {
             sc.spawn(|| {
                 loop {

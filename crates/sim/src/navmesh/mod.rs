@@ -306,7 +306,7 @@ impl NavMesh {
         if !params.links {
             return m;
         }
-        let t = std::time::Instant::now();
+        let t = crate::platform::Instant::now();
         m.ladders(world);
         let t1 = t.elapsed().as_secs_f32();
         m.drops(world);
@@ -585,7 +585,7 @@ impl NavMesh {
         let n = self.polys.len();
         let me: &NavMesh = self;
         let mut found: Vec<Vec<_>> = vec![Vec::new(); n];
-        let parts: Vec<Vec<(usize, Vec<_>)>> = std::thread::scope(|sc| {
+        let parts: Vec<Vec<(usize, Vec<_>)>> = crate::platform::scope(|sc| {
             let hs: Vec<_> = (0..JUMP_THREADS)
                 .map(|t0| {
                     let boxes = &boxes;
