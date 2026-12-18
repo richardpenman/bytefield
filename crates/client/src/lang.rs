@@ -147,8 +147,13 @@ pub fn ours(key: &str) -> Option<&'static str> {
 /// The language the system asks for (`LC_ALL`, `LC_MESSAGES`, `LANG`; on Windows, which sets none of them, the user's
 /// `LocaleName`; on the first screen nobody has chosen one yet), else English.
 pub fn system_language() -> &'static str {
+    system_language_known().unwrap_or("English")
+}
+
+/// The system's language (LC_ALL, LC_MESSAGES, LANG, or Windows' LocaleName), if it is one of the lexicon's.
+pub fn system_language_known() -> Option<&'static str> {
     let locale = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())).or_else(windows_locale).unwrap_or_default();
-    crate::settings::language_name(locale.split(['_', '-', '.', '@']).next().unwrap_or("")).unwrap_or("English")
+    crate::settings::language_name(locale.split(['_', '-', '.', '@']).next().unwrap_or(""))
 }
 
 /// The value in what `reg query "HKCU\\Control Panel\\International" /v LocaleName` prints (`    LocaleName    REG_SZ    es-ES`).

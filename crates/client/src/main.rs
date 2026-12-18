@@ -16,7 +16,7 @@
 //! third-person camera about the player to look at it (90: from its right).
 //!
 //! Without a level it opens the menu (`--menu create`: on the create-game page, `,start`:
-//! and starts, for checks). The texts are the lexicon's in `--lang` (or `BYTEFIELD_LANG`; Spanish).
+//! and starts, for checks). The texts are the lexicon's in `--lang` (or `BYTEFIELD_LANG`; else the saved one, at first the system's, else Spanish).
 //!
 //! On a server: `--host` runs one in this process (`bytefield-server`'s round, with the
 //! bots) and plays on it; `--connect` plays on another's (the level is the server's).
