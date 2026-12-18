@@ -387,7 +387,7 @@ fn load_music(mut m: ResMut<LoadMusic>, menu: Option<Res<crate::menu::Menu>>, ch
             m.voice = Some(snd.mixer.lock().unwrap().play_music(p, true));
         }
     } else if !wanted && let Some(v) = m.voice.take() {
-        snd.mixer.lock().unwrap().stop(v, false);
+        snd.mixer.lock().unwrap().stop(v, true);
     }
 }
 
@@ -397,7 +397,7 @@ fn music(mut m: ResMut<MenuMusic>, menu: Option<Res<crate::menu::Menu>>, movies:
     if let Some(menu) = menu.as_ref().filter(|menu| !m.mod_name.is_empty() && !menu.mod_name().eq_ignore_ascii_case(&m.mod_name)) {
         // the menu is another mod's now: its music instead
         if let Some(v) = m.voice.take() {
-            snd.mixer.lock().unwrap().stop(v, false);
+            snd.mixer.lock().unwrap().stop(v, true);
         }
         *m = MenuMusic::for_mod(menu.game(), menu.mod_name());
     }
@@ -412,7 +412,7 @@ fn music(mut m: ResMut<MenuMusic>, menu: Option<Res<crate::menu::Menu>>, movies:
             m.voice = Some(snd.mixer.lock().unwrap().play_music(p, true));
         }
     } else if !wanted && let Some(v) = m.voice.take() {
-        snd.mixer.lock().unwrap().stop(v, false);
+        snd.mixer.lock().unwrap().stop(v, true);
     }
 }
 
