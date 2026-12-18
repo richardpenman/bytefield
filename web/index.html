@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bytefield</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  #bytefield { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; display: block; outline: none; }
+  #status { position: absolute; inset: 0; z-index: 0; display: flex; align-items: center; justify-content: center;
+            color: #ccc; font: 18px sans-serif; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="bytefield" tabindex="0"></canvas>
+<div id="status">Loading…</div>
+<script type="module">
+  // The browser build of Bytefield (experimental): bytefield.js and bytefield_bg.wasm, made by wasm-bindgen from the
+  // client built for wasm32-unknown-unknown. No game data is served: the page will read the player's own copy.
+  import init from './bytefield.js';
+  document.getElementById('bytefield').addEventListener('contextmenu', e => e.preventDefault());
+  // (the game draws over the page from its first frames on: the loading text goes once it is up)
+  const ready = setInterval(() => {
+    const c = document.getElementById('bytefield');
+    if (c.width > 0 && c.height > 0 && c.dataset.started) { document.getElementById('status').remove(); clearInterval(ready); }
+  }, 250);
+  setTimeout(() => { document.getElementById('bytefield').dataset.started = 1; }, 3000);
+  init().catch(e => {
+    clearInterval(ready);
+    // (winit leaves its event loop by throwing: that one is expected)
+    if (!String(e).includes('Using exceptions for control flow')) {
+      const s = document.getElementById('status');
+      s.style.zIndex = 2;
+      s.textContent = 'Failed to start: ' + e;
+      console.error(e);
+    }
+  });
+</script>
+</body>
+</html>

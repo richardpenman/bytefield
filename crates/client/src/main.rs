@@ -148,6 +148,11 @@ fn parse_args() -> Result<Args, String> {
             None => {
                 settings::set_language(a.iter().position(|x| x == "--lang").and_then(|i| a.get(i + 1)).and_then(|l| settings::language_name(l)).unwrap_or_else(lang::system_language));
                 first_screen::run(a, std::env::var_os("BYTEFIELD_FIRST_SCREEN_SHOT").map(Into::into));
+                // (in a browser `run` returns at once and the first screen goes on in the page: no process to end, so
+                // `main` returns, told by the empty error)
+                #[cfg(target_arch = "wasm32")]
+                return Err(String::new());
+                #[cfg(not(target_arch = "wasm32"))]
                 std::process::exit(0);
             }
         }
@@ -558,6 +563,15 @@ fn main() {
         Ok(a) => a,
         Err(e) => {
             eprintln!("{e}");
+            // (a browser page has no process to end, and its stderr goes nowhere: the console says it)
+            #[cfg(target_arch = "wasm32")]
+            {
+                if !e.is_empty() {
+                    web_sys::console::error_1(&e.into());
+                }
+                return;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             std::process::exit(2);
         }
     };

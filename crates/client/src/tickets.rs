@@ -46,6 +46,9 @@ pub fn watch_panics() {
             return;
         }
         let text = format!("crash\ncommit {COMMIT}\n{info}\n\n{}\n", std::backtrace::Backtrace::force_capture());
+        // (in a browser the default hook writes to nowhere and there are no files: the console is where it can be read)
+        #[cfg(target_arch = "wasm32")]
+        web_sys::console::error_1(&text.clone().into());
         crate::userlog::append(&text);
         let dir = base().join(format!("{}-crash", stamp()));
         if std::fs::create_dir_all(&dir).is_ok() && std::fs::write(dir.join("ticket.txt"), &text).is_ok() {
