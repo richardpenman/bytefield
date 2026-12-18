@@ -542,7 +542,7 @@ fn picture(h: Option<Handle<Image>>) -> impl Bundle {
 fn build(mut commands: Commands, mut menu: ResMut<Menu>, settings: Res<Settings>, roots: Query<Entity, With<Root>>, cameras: Query<(), With<MenuCamera>>, mut images: ResMut<Assets<Image>>, backdrop: Res<crate::movie::Backdrop>) {
     if cameras.is_empty() {
         // (over the round's, when there is one)
-        commands.spawn((Camera2d, Camera { order: 10, clear_color: ClearColorConfig::Custom(Color::BLACK), ..default() }, bevy::camera::CompositingSpace::Srgb, MenuCamera, Keep));
+        commands.spawn((Camera2d, Camera { order: 10, clear_color: ClearColorConfig::Custom(Color::BLACK), ..default() }, crate::graphics::srgb_compositing(), MenuCamera, Keep));
     }
     if !menu.dirty {
         return;
