@@ -68,7 +68,7 @@ pub(super) fn shade_objects(commands: &mut Commands, g: &Game, shown: &Shown, in
     if !assets::graphics().mesh_shade {
         for (e, _) in shade.tags.drain() {
             if let Ok(mut c) = commands.get_entity(e) {
-                c.insert(bevy::mesh::MeshTag { value: 0 });
+                c.insert(bevy::mesh::MeshTag::new(0));
             }
         }
         return;
@@ -115,7 +115,7 @@ pub(super) fn shade_objects(commands: &mut Commands, g: &Game, shown: &Shown, in
         if shade.tags.get(&e).copied().unwrap_or(0) != tag
             && let Ok(mut c) = commands.get_entity(e)
         {
-            c.insert(bevy::mesh::MeshTag { value: tag });
+            c.insert(bevy::mesh::MeshTag::new(tag));
         }
     }
     shade.tags = wanted;
