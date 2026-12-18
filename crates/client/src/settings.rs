@@ -43,7 +43,8 @@ impl Default for Settings {
             sens: 1.0,
             invert_y: false,
             volume: 0.75,
-            lang: "Spanish".into(),
+            // (with no settings yet: the system's language, if it is one of the lexicon's; else Spanish)
+            lang: crate::lang::system_language_known().unwrap_or("Spanish").into(),
             name: "Player".into(),
             last_mod: String::new(),
             last_level: String::new(),
