@@ -541,6 +541,7 @@ fn log_status(shot: Res<Shot>, game: Option<Res<play::Game>>) {
 }
 
 // mimalloc: 6–7 % more frames and 10 % less `step` with 64 bots, some 150 MB more of RSS
+#[cfg(not(target_arch = "wasm32"))]
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
@@ -666,6 +667,12 @@ fn quit_now(mut exits: MessageReader<AppExit>) {
             AppExit::Success => 0,
             AppExit::Error(c) => c.get() as i32,
         };
-        unsafe { libc::_exit(code) }
+        #[cfg(not(target_arch = "wasm32"))]
+        // SAFETY: the process ends here; nothing runs after it
+        unsafe {
+            libc::_exit(code)
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = code;
     }
 }
