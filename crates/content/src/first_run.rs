@@ -117,7 +117,9 @@ pub fn out_dir(what: &str) -> PathBuf {
     let home = || std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache"));
     let xdg = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from);
     let base = if cfg!(windows) { xdg.or_else(local).or_else(home) } else { xdg.or_else(home).or_else(local) };
-    base.unwrap_or_else(std::env::temp_dir).join("bytefield").join(what)
+    // (a browser page has no temporary folder: `temp_dir` panics there, and its file writes fail anyway)
+    let temp = || if cfg!(target_arch = "wasm32") { PathBuf::from("/tmp") } else { std::env::temp_dir() };
+    base.unwrap_or_else(temp).join("bytefield").join(what)
 }
 
 #[cfg(test)]
