@@ -116,7 +116,7 @@ impl Settings {
                 _ => {}
             }
         }
-        for p in std::env::split_paths(&hd_packs).filter(|p| !p.as_os_str().is_empty()) {
+        for p in bytefield_vfs::fs::split_paths(&hd_packs).into_iter().filter(|p| !p.as_os_str().is_empty()) {
             let name = bytefield_content::detect::pack_name(&p);
             if s.content.pack(&name).is_none() {
                 s.content.packs.push(bytefield_content::Pack { name, path: p, on: hd });
