@@ -14,6 +14,15 @@ fn base() -> PathBuf {
     bytefield_content::first_run::out_dir("tickets")
 }
 
+/// Seconds since 1970 (0 if the clock is before): the browser's clock in a browser build, where std has none.
+pub fn unix_secs() -> f64 {
+    #[cfg(target_arch = "wasm32")]
+    use web_time::{SystemTime, UNIX_EPOCH};
+    #[cfg(not(target_arch = "wasm32"))]
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
+}
+
 fn stamp() -> String {
     chrono::Local::now().format("%Y%m%d-%H%M%S").to_string()
 }
@@ -45,14 +54,21 @@ pub fn watch_panics() {
         if told.swap(true, std::sync::atomic::Ordering::Relaxed) {
             return;
         }
-        let text = format!("crash\ncommit {COMMIT}\n{info}\n\n{}\n", std::backtrace::Backtrace::force_capture());
-        // (in a browser the default hook writes to nowhere and there are no files: the console is where it can be read)
+        // in a browser the default hook writes to nowhere, std has no backtrace and there are no files: the console
+        // is where it can be read, with the JavaScript stack (which has the wasm functions)
         #[cfg(target_arch = "wasm32")]
-        web_sys::console::error_1(&text.clone().into());
-        crate::userlog::append(&text);
-        let dir = base().join(format!("{}-crash", stamp()));
-        if std::fs::create_dir_all(&dir).is_ok() && std::fs::write(dir.join("ticket.txt"), &text).is_ok() {
-            let _ = std::fs::write(base().join(UNSEEN), dir.display().to_string());
+        {
+            let stack = js_sys::Reflect::get(&js_sys::Error::new(""), &"stack".into()).ok().and_then(|s| s.as_string()).unwrap_or_default();
+            web_sys::console::error_1(&format!("crash\ncommit {COMMIT}\n{info}\n{stack}").into());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let text = format!("crash\ncommit {COMMIT}\n{info}\n\n{}\n", std::backtrace::Backtrace::force_capture());
+            crate::userlog::append(&text);
+            let dir = base().join(format!("{}-crash", stamp()));
+            if std::fs::create_dir_all(&dir).is_ok() && std::fs::write(dir.join("ticket.txt"), &text).is_ok() {
+                let _ = std::fs::write(base().join(UNSEEN), dir.display().to_string());
+            }
         }
     }));
 }

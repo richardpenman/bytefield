@@ -36,9 +36,8 @@ impl DirFs {
         let mut files = HashMap::new();
         let mut stack = vec![root.to_path_buf()];
         while let Some(d) = stack.pop() {
-            for e in std::fs::read_dir(&d)? {
-                let p = e?.path();
-                if p.is_dir() {
+            for p in bytefield_vfs::fs::read_dir(&d)? {
+                if bytefield_vfs::fs::is_dir(&p) {
                     stack.push(p);
                 } else {
                     let rel = p.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
@@ -56,7 +55,7 @@ impl DirFs {
 
 impl ScriptFs for DirFs {
     fn read(&self, path: &str) -> Option<Vec<u8>> {
-        std::fs::read(self.files.get(&bytefield_vfs::normalize(path))?).ok()
+        bytefield_vfs::fs::read(self.files.get(&bytefield_vfs::normalize(path))?).ok()
     }
 }
 

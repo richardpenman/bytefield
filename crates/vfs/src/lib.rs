@@ -7,6 +7,7 @@
 //! Loose files under `Mods/X/` (like an unpacked mod) are also searched, before the archives.
 //! Lookups ignore case, like Windows.
 
+pub mod fs;
 pub mod lzo;
 pub mod rfa;
 
@@ -248,7 +249,7 @@ impl Vfs {
     pub fn read(&self, path: &str) -> io::Result<Vec<u8>> {
         match self.files.get(&normalize(path)) {
             None => Err(io::Error::new(io::ErrorKind::NotFound, path.to_string())),
-            Some((_, Source::Loose(p))) => std::fs::read(p),
+            Some((_, Source::Loose(p))) => fs::read(p),
             Some((_, Source::Packed { archive, entry })) => {
                 let a = &self.archives[*archive];
                 a.read(&a.entries[*entry])
@@ -273,8 +274,8 @@ impl Vfs {
 }
 
 fn find_child(dir: &Path, lower_name: &str) -> Option<PathBuf> {
-    std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).find(|p| {
-        p.is_dir() && p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase() == lower_name)
+    fs::read_dir(dir).ok()?.into_iter().find(|p| {
+        fs::is_dir(p) && p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase() == lower_name)
     })
 }
 
@@ -282,9 +283,8 @@ fn walk(dir: &Path) -> io::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
-        for e in std::fs::read_dir(&d)? {
-            let p = e?.path();
-            if p.is_dir() {
+        for p in fs::read_dir(&d)? {
+            if fs::is_dir(&p) {
                 stack.push(p);
             } else {
                 out.push(p);
