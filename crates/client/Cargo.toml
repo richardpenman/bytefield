@@ -37,6 +37,11 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 bevy = { version = "0.20", default-features = false, features = ["web", "webgl2"] }
 # (a crash's text to the browser console: tickets.rs)
 web-sys = { version = "0.3", features = ["console"] }
+js-sys = "0.3"
+web-time = "1"
+wasm-bindgen = "0.2"
+# (the clock from the browser: `Local::now` has none of its own there)
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "wasmbind"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 mimalloc = { version = "0.1", default-features = false }

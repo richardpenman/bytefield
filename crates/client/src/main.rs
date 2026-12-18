@@ -116,8 +116,37 @@ struct Args {
     no_intro: bool,
 }
 
+/// The command line; in a browser, the page's `bytefieldArgs` (an array of strings).
+fn command_line() -> Vec<String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let args = js_sys::Reflect::get(&js_sys::global(), &"bytefieldArgs".into()).unwrap_or_default();
+        return js_sys::Array::from(&args).iter().filter_map(|v| v.as_string()).collect();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    std::env::args().skip(1).collect()
+}
+
+/// In a browser, the files the page fetched (`bytefieldFiles`, a Map of path to Uint8Array)
+/// into the memory that stands for a disk (`bytefield_vfs::fs`), and out of the page's.
+#[cfg(target_arch = "wasm32")]
+fn take_page_files() {
+    let global = js_sys::global();
+    let Ok(files) = js_sys::Reflect::get(&global, &"bytefieldFiles".into()) else { return };
+    let Some(files) = wasm_bindgen::JsCast::dyn_ref::<js_sys::Map>(&files) else { return };
+    let mut n = 0;
+    files.for_each(&mut |bytes, path| {
+        if let Some(path) = path.as_string() {
+            bytefield_vfs::fs::add(&path, js_sys::Uint8Array::new(&bytes).to_vec());
+            n += 1;
+        }
+    });
+    files.clear();
+    info!("{n} files from the page");
+}
+
 fn parse_args() -> Result<Args, String> {
-    let mut a: Vec<String> = std::env::args().skip(1).collect();
+    let mut a: Vec<String> = command_line();
     // `--replay <ticket>`: its command line, its recording as the script and its check (`replay.rs`)
     let mut replay = None;
     if let Some(i) = a.iter().position(|x| x == "--replay") {
@@ -131,7 +160,7 @@ fn parse_args() -> Result<Args, String> {
     }
     // with no <game_dir>: `content.cfg`'s, or the only one there is; with none, the first screen asks (`first_screen`).
     // A first argument that is no folder is the mod
-    if a.is_empty() || a[0].starts_with("--") || !std::path::Path::new(&a[0]).is_dir() {
+    if a.is_empty() || a[0].starts_with("--") || !bytefield_vfs::fs::is_dir(&a[0]) {
         let found = bytefield_content::first_run::candidates();
         let cfg = bytefield_content::Config::load();
         match bytefield_content::first_run::resolve(cfg.as_ref(), &found) {
@@ -559,6 +588,8 @@ pub fn window_mode(fullscreen: bool) -> bevy::window::WindowMode {
 fn main() {
     tickets::watch_panics();
     eprintln!("Bytefield {}", tickets::COMMIT);
+    #[cfg(target_arch = "wasm32")]
+    take_page_files();
     let args = match parse_args() {
         Ok(a) => a,
         Err(e) => {

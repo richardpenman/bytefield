@@ -25,7 +25,30 @@
     if (c.width > 0 && c.height > 0 && c.dataset.started) { document.getElementById('status').remove(); clearInterval(ready); }
   }, 250);
   setTimeout(() => { document.getElementById('bytefield').dataset.started = 1; }, 3000);
-  init().catch(e => {
+  // `?pack=<folder>`: a folder next to this page laid out like an install (Mods/<mod>/...), its files listed one per
+  // line in <folder>/files.txt, all fetched before the start into the memory the game reads as its disk (/game/...).
+  // Then `&mod=` (bf1942), `&level=` (none: the menu), `&bots=` (8) and `&args=` (more, space separated) make the
+  // command line. Only for content that may be served: a free pack (scripts/make-testpack), never the game's files.
+  const q = new URLSearchParams(location.search);
+  const pack = q.get('pack');
+  async function fetchPack() {
+    const status = document.getElementById('status');
+    const list = (await (await fetch(pack + '/files.txt')).text()).split('\n').map(l => l.trim()).filter(Boolean);
+    const files = new Map();
+    let done = 0;
+    await Promise.all(list.map(async rel => {
+      const r = await fetch(pack + '/' + rel);
+      if (!r.ok) throw new Error(rel + ': ' + r.status);
+      files.set('/game/' + rel, new Uint8Array(await r.arrayBuffer()));
+      status.textContent = 'Loading… ' + (++done) + ' / ' + list.length;
+    }));
+    globalThis.bytefieldFiles = files;
+    const args = ['/game', q.get('mod') || 'bf1942'];
+    if (q.get('level')) args.push(q.get('level'), '--bots', q.get('bots') || '8');
+    if (q.get('args')) args.push(...q.get('args').split(' ').filter(Boolean));
+    globalThis.bytefieldArgs = args;
+  }
+  (pack ? fetchPack() : Promise.resolve()).then(() => init()).catch(e => {
     clearInterval(ready);
     // (winit leaves its event loop by throwing: that one is expected)
     if (!String(e).includes('Using exceptions for control flow')) {

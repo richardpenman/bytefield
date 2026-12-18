@@ -1037,7 +1037,7 @@ fn update(g: Res<Game>, mut sounds: ResMut<Sounds>, mut fx: ResMut<crate::effect
     }
     // `BYTEFIELD_SOUND_LOUD=1`: every 2 s the loudest voices (what a hum or a beep in a recording is)
     static LOUD_AT: std::sync::Mutex<f64> = std::sync::Mutex::new(0.0);
-    let wall = std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(0.0, |d| d.as_secs_f64());
+    let wall = crate::tickets::unix_secs();
     if std::env::var_os("BYTEFIELD_SOUND_LOUD").is_some() && LOUD_AT.lock().is_ok_and(|mut t| wall - *t >= 2.0 && { *t = wall; true }) {
         let mut loud: Vec<_> = heard.iter().filter_map(|h| s.playing.iter().find(|p| p.voice == h.0).map(|p| (h.1[0].max(h.1[1]), h.2, p))).collect();
         loud.sort_by(|a, b| b.0.total_cmp(&a.0));

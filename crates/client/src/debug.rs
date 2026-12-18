@@ -134,7 +134,7 @@ fn update(mut commands: Commands, mut g: ResMut<Game>, keys: Res<ButtonInput<Key
     if crate::controls::current().just(&keys, &buttons, "print") {
         let dir = bytefield_content::first_run::out_dir("shots");
         let _ = std::fs::create_dir_all(&dir);
-        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let secs = crate::tickets::unix_secs() as u64;
         let path = dir.join(format!("{}-{secs}.png", g.session.sim.world.level.name));
         info!("screenshot {}", path.display());
         commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
