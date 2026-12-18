@@ -302,7 +302,9 @@ impl Graphics {
     /// Whether the cameras multisample: SSAO and the contact shadows read a depth that is not
     /// multisampled, and Bevy's OIT does not take MSAA (it panics)
     pub fn msaa(&self) -> bool {
-        self.aa == Aa::Msaa && !self.ssao && !self.contact_shadows && !self.oit
+        // (not in a browser: WebGL2 has no multisampled textures to sample, which a depth prepass with MSAA makes,
+        // and wgpu panics on one; seen on a Mac)
+        !cfg!(target_arch = "wasm32") && self.aa == Aa::Msaa && !self.ssao && !self.contact_shadows && !self.oit
     }
 
     /// The profile's values, under the overrides.

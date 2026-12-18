@@ -612,7 +612,8 @@ fn main() {
     let saved = settings::Settings::load();
     let present_mode = if args.screenshot.is_some() || !saved.vsync { PresentMode::AutoNoVsync } else { PresentMode::AutoVsync };
     // (a check keeps its window, of the size it asks for)
-    let saved_fullscreen = saved.fullscreen && !args.windowed && !check;
+    // (a browser page goes fullscreen only from a click: it starts in its page)
+    let saved_fullscreen = saved.fullscreen && !args.windowed && !check && !cfg!(target_arch = "wasm32");
     saved.apply();
     let packs = saved.apply_content(args.hd, args.graphics);
     controls::set_install(&args.game);
