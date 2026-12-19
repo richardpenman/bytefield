@@ -528,8 +528,14 @@ pub fn taa_reset(mut cams: Query<(&GlobalTransform, &mut TemporalAntiAliasing), 
 /// in linear light, so a dark translucent panel came out lighter, and a coloured one washed out: GC's cyan briefing).
 /// Level 2. Every camera the UI is drawn on must then be one: [`Upscale`]'s, the menu's, the first screen's.
 /// Bevy's shader (`bevy_ui_render/ui.wesl`) is the only UI one we use (no materials, slices, gradients or shadows).
+/// Not in a browser, whose cameras blend in linear light ([`srgb_compositing`]): there the shader encoding to gamma made
+/// every colour of the UI too light (encoded twice; found by `scripts/consistency.mjs`).
 pub fn ui_in_gamma(mut events: MessageReader<AssetEvent<Shader>>, mut shaders: ResMut<Assets<Shader>>) {
     use bevy::shader::Source;
+    if cfg!(target_arch = "wasm32") {
+        events.clear();
+        return;
+    }
     for e in events.read() {
         let (AssetEvent::Added { id } | AssetEvent::Modified { id }) = e else { continue };
         let Some(shader) = shaders.get(*id) else { continue };
