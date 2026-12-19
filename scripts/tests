@@ -14,7 +14,7 @@ shift || true
 case "$mode" in
   quick) export BYTEFIELD_LAYERS="${BYTEFIELD_LAYERS:-base}"; workspace=(); pytest_args=(-m "not slow") ;;
   full) export BYTEFIELD_LAYERS="${BYTEFIELD_LAYERS:-all}"; workspace=(--workspace); pytest_args=() ;;
-  ci) export BYTEFIELD_GAME="$PWD/target/no-game"; export BYTEFIELD_LAYERS=all; workspace=(--workspace --exclude bytefield-client); pytest_args=() ;;
+  ci) export BYTEFIELD_GAME="$PWD/target/no-game"; export BYTEFIELD_LAYERS=all; workspace=(--workspace); pytest_args=() ;;
   *) echo "usage: scripts/tests quick|full|ci [cargo test args]" >&2; exit 2 ;;
 esac
 case ",$BYTEFIELD_LAYERS," in
