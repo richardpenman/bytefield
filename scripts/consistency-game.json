@@ -11,6 +11,6 @@
     {"name": "game-menu-options", "maxShare": 0.004, "args": ["--lang", "en", "--steps", "40:options;100:shot"], "hashes": false},
     {"name": "game-menu-create", "maxShare": 0.004, "args": ["--lang", "en", "--steps", "40:create;100:shot"], "hashes": false},
     {"name": "game-omaha-briefing", "args": ["Omaha_Beach", "--lang", "en", "--bots", "16", "--choose", "--shot-tick", "400"]},
-    {"name": "game-omaha-round", "args": ["Omaha_Beach", "--lang", "en", "--bots", "16", "--script", "0-150:w;150-180:mx=0.5;180-300:w", "--shot-tick", "300"]}
+    {"name": "game-omaha-round", "timeout": 2400, "args": ["Omaha_Beach", "--lang", "en", "--bots", "16", "--script", "0-150:w;150-180:mx=0.5;180-300:w", "--shot-tick", "300"]}
   ]
 }
