@@ -23,7 +23,7 @@ jobs:
         with:
           name: release-linux
           path: dist/*.tar.gz
-          retention-days: 3
+          retention-days: 1
   windows:
     runs-on: windows-latest
     timeout-minutes: 60
@@ -37,7 +37,7 @@ jobs:
         with:
           name: release-windows
           path: dist/*.zip
-          retention-days: 3
+          retention-days: 1
   macos:
     runs-on: macos-latest
     timeout-minutes: 60
@@ -52,7 +52,7 @@ jobs:
         with:
           name: release-macos
           path: dist/*.zip
-          retention-days: 3
+          retention-days: 1
   publish:
     needs: [linux, windows, macos]
     runs-on: ubuntu-latest
