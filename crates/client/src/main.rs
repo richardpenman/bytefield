@@ -2,7 +2,7 @@
 //! simulation (`bytefield-sim`) at 30 Hz and puts the player in it as a soldier of its team.
 //!
 //!     bytefield <game_dir> <mod> <level> [--mode conquest] [--team 1|2] [--kit N] [--third-person]
-//!            [--bots N] (default bots) [--sens X] [--invert-y] [--script "0-60:w;70:e"] [--screenshot out.png] [--shot-tick N] [--chase-yaw D]
+//!            [--bots N] (default bots) [--sens X] [--invert-y] [--script "0-60:w;70:e"] [--screenshot out.png] [--shot-tick N] [--hash-every N] [--hash-detail N] [--chase-yaw D]
 //!     bytefield <game_dir> <mod> <level> --fly [--at x,y,z] [--look x,y,z] [--screenshot out.png]
 //!     bytefield <game_dir> <mod> <level> --host [--port 14567] [--bots N] [play options]
 //!     bytefield <game_dir> --connect host[:port] [--team 1|2] [--kit N] [play options]
@@ -199,6 +199,8 @@ fn parse_args() -> Result<Args, String> {
     let num = |n: &str| opt(n).map(|v| v.parse::<u64>().map_err(|_| format!("{n}: not a number: {v}"))).transpose();
     // the bots play unless `--bot-ai` asks for another AI
     bytefield_sim::bots::use_by_default(opt("--bot-ai").is_none_or(|v| bytefield_sim::bots::is_name(&v)));
+    replay::set_hash_every(num("--hash-every")?.unwrap_or(0));
+    replay::set_hash_detail(num("--hash-detail")?.unwrap_or(0));
     Ok(Args {
         argv: replay::strip_check_args(&a),
         replay,
