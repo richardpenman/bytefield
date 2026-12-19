@@ -1,0 +1,16 @@
+{
+  "about": "Cases on a game's own files (BYTEFIELD_PACK: the install's folder above Mods/). Only what each case needs is loaded: no sound archive, movies or music, and of the levels only Omaha Beach.",
+  "size": "800x600",
+  "hashEvery": 30,
+  "tolerance": 48,
+  "maxShare": 0.03,
+  "timeout": 1500,
+  "exclude": ["^Mods/(?!bf1942/)", "/Archives/sound(_\\d+)?\\.rfa$", "/(Movies|Music|Logs)/", "\\.(dll|sys|016|256|vlu)$", "/Archives/bf1942/levels/(?!Omaha_Beach)"],
+  "cases": [
+    {"name": "game-menu-main", "maxShare": 0.004, "args": ["--lang", "en", "--steps", "60:shot"], "hashes": false},
+    {"name": "game-menu-options", "maxShare": 0.004, "args": ["--lang", "en", "--steps", "40:options;100:shot"], "hashes": false},
+    {"name": "game-menu-create", "maxShare": 0.004, "args": ["--lang", "en", "--steps", "40:create;100:shot"], "hashes": false},
+    {"name": "game-omaha-briefing", "args": ["Omaha_Beach", "--lang", "en", "--bots", "16", "--choose", "--shot-tick", "400"]},
+    {"name": "game-omaha-round", "args": ["Omaha_Beach", "--lang", "en", "--bots", "16", "--script", "0-150:w;150-180:mx=0.5;180-300:w", "--shot-tick", "300"]}
+  ]
+}

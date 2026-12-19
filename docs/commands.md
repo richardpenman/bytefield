@@ -122,6 +122,39 @@ scripts/bytefield data/game --lang de --steps "20:options;60:shot" --screenshot 
 scripts/bytefield data/game --steps "20:create;40:start;400:esc;430:shot" --screenshot data/out/menu/esc.png
 ```
 
+`--hash-every N`: every N ticks a line `HASH <tick> <hash>` in the log (in a page, the browser's console): the
+simulation's state, as a ticket's replay checks it. `--hash-detail N`: every N ticks the state's parts, one line each
+(`SNAP <tick> <part> <value>`: the tickets, the flags, each player, its action, each object), to see what differs.
+
+### The desktop and browser builds compared
+
+`scripts/consistency.mjs` runs the cases in `scripts/consistency-cases.json` in both builds, on the free test pack
+(`scripts/make-testpack`), no game data. Each case is a command line after the game's folder and the mod.
+For each case it checks:
+- the state hashes (`--hash-every 30`) are the same in both. With `--detail` the runner also logs the state's parts
+  (`--hash-detail`) and names those that differ. One check apart, the same again after, with every number at most one
+  step off, is reported as float rounding, not a failure: the platforms' maths libraries (`sin`, `cos`…) may differ in a
+  float's last bit, and a snapshot's rounding now and then shows it;
+- the two screenshots look alike: at most 3 % of the pixels clearly differ, since two renderers never draw the same
+  pixels; in a menu at most 0.4 %, so that a different font or a missing glyph fails;
+- neither build panics or logs an error.
+
+The desktop client runs on Xvfb with Mesa's lavapipe, the browser build in a headless Chrome with SwiftShader.
+
+```
+BYTEFIELD_PACK=data/testpack BYTEFIELD_CHROME=/path/to/chrome-headless-shell node scripts/consistency.mjs
+node scripts/consistency.mjs --only round-bots     # one case; results and report.txt in target/consistency
+```
+
+`scripts/consistency-game.json` has cases on the game's own files: its menus, Omaha Beach's briefing and a round
+there. `BYTEFIELD_PACK` is then the install's folder above `Mods/`. The files stay on the machine: the page is served
+on 127.0.0.1 for the run only. A page holds every file it gets in memory, so each case loads only what it needs: no
+sound archive, movies or music, and only one level.
+
+```
+BYTEFIELD_PACK=data/game node scripts/consistency.mjs --cases scripts/consistency-game.json
+```
+
 A ticket from Ctrl+F11 in your own game can be played again without a window: `target/release/bytefield --replay data/out/tickets/<date>-markN`
 replays it tick by tick and at the mark's tick says `REPLAY … SAME` (exits with 0) or `DIFFERENT` (exits with 3).
 
