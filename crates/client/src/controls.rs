@@ -533,8 +533,9 @@ fn fixed_default(m: Map, row: usize, i: Input) -> bool {
 
 /// A file of `dir`, whatever its name's case (the game's files come from Windows).
 fn read_ci(dir: &Path, name: &str) -> Option<String> {
-    let entry = std::fs::read_dir(dir).ok()?.flatten().find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(name))?;
-    std::fs::read_to_string(entry.path()).ok()
+    // (through `bytefield_vfs::fs`: in a browser the files are in memory)
+    let entry = bytefield_vfs::fs::read_dir(dir).ok()?.into_iter().find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(name)))?;
+    String::from_utf8(bytefield_vfs::fs::read(entry).ok()?).ok()
 }
 
 static INSTALL: RwLock<Option<PathBuf>> = RwLock::new(None);

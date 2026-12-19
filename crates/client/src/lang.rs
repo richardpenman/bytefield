@@ -132,7 +132,7 @@ pub fn load(vfs: &bytefield_vfs::Vfs) -> Lexicon {
     let beside = own.as_deref().and_then(|p| p.parent()?.parent()).map(std::path::Path::to_path_buf);
     let base = beside.into_iter().chain(bytefield_con::session::mods_dirs()).find_map(|d| bytefield_con::session::resolve_ci(&d, "bf1942/lexiconAll.dat"));
     if let Some(base) = base.filter(|b| Some(b) != own.as_ref()) {
-        lex.base = std::fs::read(base).ok().and_then(|b| Lexicon::parse(&b)).map(Box::new);
+        lex.base = bytefield_vfs::fs::read(base).ok().and_then(|b| Lexicon::parse(&b)).map(Box::new);
     }
     lex
 }
