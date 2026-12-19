@@ -38,12 +38,12 @@ impl ModEntry {
 }
 
 fn mods_in(dir: &Path) -> Vec<(String, PathBuf)> {
-    let mut v: Vec<(String, PathBuf)> = std::fs::read_dir(dir)
+    // (through `bytefield_vfs::fs`: in a browser the files are in memory)
+    let mut v: Vec<(String, PathBuf)> = bytefield_vfs::fs::read_dir(dir)
         .into_iter()
         .flatten()
-        .flatten()
-        .filter(|e| find_ci(&e.path(), "init.con").is_some())
-        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+        .filter(|p| find_ci(p, "init.con").is_some())
+        .filter_map(|p| Some((p.file_name()?.to_string_lossy().into_owned(), p)))
         .collect();
     v.sort_by_key(|(n, _)| n.to_lowercase());
     v
@@ -81,11 +81,11 @@ pub struct PackEntry {
 
 pub fn pack(p: &Pack) -> PackEntry {
     let folders = resolve_ci(&p.path, "Mods").map(|d| {
-        let mut v: Vec<String> = std::fs::read_dir(d).into_iter().flatten().flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        let mut v: Vec<String> = bytefield_vfs::fs::read_dir(d).into_iter().flatten().filter(|p| bytefield_vfs::fs::is_dir(p)).filter_map(|p| Some(p.file_name()?.to_string_lossy().into_owned())).collect();
         v.sort_by_key(|s| s.to_lowercase());
         v
     });
-    PackEntry { pack: p.clone(), exists: p.path.is_dir(), folders: folders.unwrap_or_default(), entry: catalog::pack_at(&p.path) }
+    PackEntry { pack: p.clone(), exists: bytefield_vfs::fs::is_dir(&p.path), folders: folders.unwrap_or_default(), entry: catalog::pack_at(&p.path) }
 }
 
 /// A name for a pack at `path`: the catalog's id, else the folder's.

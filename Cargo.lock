@@ -2030,6 +2030,7 @@ name = "bytefield-content"
 version = "0.2.0"
 dependencies = [
  "bytefield-con",
+ "bytefield-vfs",
  "md-5",
  "serde",
  "serde_json",

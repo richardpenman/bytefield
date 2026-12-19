@@ -433,7 +433,7 @@ impl Menu {
             folder: String::new(),
             folder_said: None,
         };
-        let base = bytefield_con::session::resolve_ci(&m.game, "Mods/bf1942/lexiconAll.dat").and_then(|p| std::fs::read(p).ok());
+        let base = bytefield_con::session::resolve_ci(&m.game, "Mods/bf1942/lexiconAll.dat").and_then(|p| bytefield_vfs::fs::read(p).ok());
         m.lexicon[1] = base.and_then(|b| Lexicon::parse(&b)).unwrap_or_default();
         m.mount()?;
         if let Some(l) = m.levels.iter().position(|l| l.name.eq_ignore_ascii_case(&settings.last_level)) {
