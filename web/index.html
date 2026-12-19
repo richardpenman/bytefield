@@ -42,13 +42,22 @@
       files.set('/game/' + rel, new Uint8Array(await r.arrayBuffer()));
       status.textContent = 'Loading… ' + (++done) + ' / ' + list.length;
     }));
-    globalThis.bytefieldFiles = files;
+    globalThis.bytefieldFiles = new Map([...(globalThis.bytefieldFiles || []), ...files]);
     const args = ['/game', q.get('mod') || 'bf1942'];
     if (q.get('level')) args.push(q.get('level'), '--bots', q.get('bots') || '8');
     if (q.get('args')) args.push(...q.get('args').split(' ').filter(Boolean));
     globalThis.bytefieldArgs = args;
   }
-  (pack ? fetchPack() : Promise.resolve()).then(() => init()).catch(e => {
+  // DejaVu Sans and Sans Mono, shipped next to the page (their licence allows it), are the texts' fonts: a browser
+  // has no system fonts, and Bevy's own has no accents, `°` or `·`. Without them the game still starts.
+  async function fetchFonts() {
+    globalThis.bytefieldFiles ??= new Map();
+    await Promise.all(['DejaVuSans.ttf', 'DejaVuSansMono.ttf'].map(async f => {
+      const r = await fetch('fonts/' + f).catch(() => null);
+      if (r && r.ok) globalThis.bytefieldFiles.set('/fonts/' + f, new Uint8Array(await r.arrayBuffer()));
+    }));
+  }
+  (pack ? fetchPack() : Promise.resolve()).then(fetchFonts).then(() => init()).catch(e => {
     clearInterval(ready);
     // (winit leaves its event loop by throwing: that one is expected)
     if (!String(e).includes('Using exceptions for control flow')) {
