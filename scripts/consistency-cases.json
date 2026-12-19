@@ -1,0 +1,14 @@
+{
+  "size": "800x600",
+  "hashEvery": 30,
+  "tolerance": 48,
+  "maxShare": 0.03,
+  "timeout": 900,
+  "ignoreErrors": [],
+  "cases": [
+    {"name": "menu-main", "maxShare": 0.004, "args": ["--steps", "40:shot"], "hashes": false},
+    {"name": "menu-options", "maxShare": 0.004, "args": ["--steps", "20:options;60:shot"], "hashes": false},
+    {"name": "menu-create", "maxShare": 0.004, "args": ["--steps", "20:create;60:shot"], "hashes": false},
+    {"name": "round-bots", "args": ["TestLevel", "--bots", "8", "--script", "0-120:w;120-150:mx=0.5;150-300:w", "--shot-tick", "300"]}
+  ]
+}
