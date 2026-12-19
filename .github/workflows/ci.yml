@@ -31,7 +31,7 @@ jobs:
         with:
           name: bytefield-windows
           path: dist/*.zip
-          retention-days: 14
+          retention-days: 1
   package-linux:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -50,7 +50,7 @@ jobs:
         with:
           name: bytefield-linux
           path: dist/*.tar.gz
-          retention-days: 14
+          retention-days: 1
   python:
     runs-on: ubuntu-latest
     steps:
