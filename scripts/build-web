@@ -1,0 +1,34 @@
+#!/bin/bash
+# The browser build (experimental): the client for wasm32-unknown-unknown, its JavaScript glue (wasm-bindgen), the page and
+# the fonts, in one folder to serve as it is (any static web server; docs/user/building.md, "In a browser").
+#   scripts/build-web [out_dir]        default target/web
+# Needs: rustup's wasm32-unknown-unknown target, and wasm-bindgen of the version in Cargo.lock
+# (`cargo install wasm-bindgen-cli --version <it>`), or WASM_BINDGEN=<its path>. The fonts: DejaVu Sans and Sans Mono from
+# DEJAVU=<folder>, else the system's (a browser has none of its own, and Bevy's font has no accents); without them the
+# page still works, with Bevy's font.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+out="${1:-target/web}"
+wb="${WASM_BINDGEN:-wasm-bindgen}"
+want=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
+have=$("$wb" --version 2>/dev/null | awk '{print $2}') || true
+[ "$have" = "$want" ] || { echo "wasm-bindgen $want needed (found: ${have:-none}): cargo install wasm-bindgen-cli --version $want" >&2; exit 1; }
+cargo build --release --target wasm32-unknown-unknown -p bytefield-client --no-default-features
+rm -rf "$out" && mkdir -p "$out"
+"$wb" --no-typescript --target web --out-dir "$out" --out-name bytefield target/wasm32-unknown-unknown/release/bytefield.wasm
+cp web/index.html web/folder.js "$out/"
+fonts=""
+for d in "${DEJAVU:-}" /usr/share/fonts/truetype/dejavu /usr/share/fonts/TTF /usr/share/fonts/dejavu-sans-fonts /opt/homebrew/share/fonts /usr/local/share/fonts; do
+  if [ -n "$d" ] && [ -f "$d/DejaVuSans.ttf" ] && [ -f "$d/DejaVuSansMono.ttf" ]; then fonts=$d; break; fi
+done
+if [ -n "$fonts" ]; then
+  mkdir -p "$out/fonts" && cp "$fonts/DejaVuSans.ttf" "$fonts/DejaVuSansMono.ttf" "$out/fonts/"
+  # (their licence goes with them)
+  for l in "$fonts/LICENSE" /usr/share/doc/fonts-dejavu-core/copyright /usr/share/licenses/dejavu-sans-fonts/LICENSE; do
+    [ -f "$l" ] && { cp "$l" "$out/fonts/LICENSE"; break; }
+  done
+  [ -f "$out/fonts/LICENSE" ] || echo "warning: DejaVu's licence not found: put it in $out/fonts/LICENSE before serving" >&2
+else
+  echo "warning: no DejaVu fonts (DEJAVU=<folder>): the page will use Bevy's font, without accents" >&2
+fi
+echo "browser build in $out"

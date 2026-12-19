@@ -66,6 +66,26 @@ target/release/bytefield
 
 Nothing else is needed: the window and the sound go through macOS's own frameworks, and the pictures through Metal.
 
+## In a browser (experimental)
+
+The client also builds for the web (WebGL2), on any of the systems above:
+
+```
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version <the version of wasm-bindgen in Cargo.lock>
+scripts/build-web            # into target/web
+```
+
+`target/web` is a static site: serve it with any web server (for a try, `python3 -m http.server -d target/web`) and open
+it. The page asks for the player's Battlefield 1942 folder (the one with `Mods/bf1942`) and reads it in the browser:
+nothing is uploaded and no game data is served. It reads everything but the movies and the music, about 650 MB for the
+base game (870 with the sound), into memory, so a desktop browser is needed. `?pack=<folder>` instead plays a free pack
+served next to the page (its files listed in `<folder>/files.txt`), for tests.
+
+What is missing: the movies, saving settings between visits, and loading a level's archives only when it is played.
+The fonts are DejaVu Sans and Sans Mono, copied from the system by the script, with their licence (a browser has no
+system fonts, and Bevy's own has no accents).
+
 ## Packages
 
 The release packages come from two scripts, run in a clean copy of the source; the CI runs the same two on every push
