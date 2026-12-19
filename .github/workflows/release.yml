@@ -58,6 +58,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: write
     steps:
       - uses: actions/download-artifact@v7
         with:
@@ -81,3 +82,12 @@ jobs:
           gh release delete "build-$short" --yes --cleanup-tag 2>/dev/null || true
           gh release create "build-$short" packages/* --target "$SHA" --prerelease \
             --title "Build $short ($BRANCH)" --notes-file notes.md
+      # the packages are in the release now: the run's artifacts go at once (they count against the Actions storage)
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+        run: |
+          for id in $(gh api "repos/$GH_REPO/actions/runs/$RUN/artifacts" -q '.artifacts[].id'); do
+            gh api -X DELETE "repos/$GH_REPO/actions/artifacts/$id"
+          done
