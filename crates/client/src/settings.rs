@@ -273,7 +273,9 @@ mod tests {
 
     #[test]
     fn old_hd_keys_become_content() {
-        let s = Settings::parse("hd=1\nhd_packs=/a/sky:/b/Graphics Mod\n");
+        // (a list in the platform's own way, as it was written: `:` between the paths, `;` on Windows)
+        let packs = std::env::join_paths(["/a/sky", "/b/Graphics Mod"]).unwrap();
+        let s = Settings::parse(&format!("hd=1\nhd_packs={}\n", packs.to_string_lossy()));
         let names: Vec<&str> = s.content.packs.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["sky", "Graphics Mod"]);
         assert!(s.packs_on() && s.content.graphics == bytefield_content::Profile::Enhanced);
