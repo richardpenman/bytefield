@@ -249,6 +249,7 @@ pub(super) fn step(
             g.session.sim.trim_logs(bytefield_server::LOG_KEEP);
         }
         g.tick += 1;
+        crate::replay::log_hash(g.tick, &g.session.sim);
         let t0 = Instant::now();
         sync(&mut commands, &g, &mut shown, &mut visuals, &mut meshes, &mut materials, &mut images, &mut cache, &mut skins);
         hands(&mut commands, &g, &mut weapons, &mut in_hand, &mut visuals, &mut meshes, &mut materials, &mut images, &mut cache);

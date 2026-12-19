@@ -52,7 +52,7 @@ pub fn menu_argv(argv: &[String], mod_name: &str, level: &str, mode: &str, team:
 
 /// The arguments of a command line that make a check (they are replaced on a replay). `--steps` too, the menu's: a round
 /// started from them kept them, and its replay pressed Esc and DISCONNECT in the round.
-const CHECK_ARGS: [&str; 5] = ["--script", "--screenshot", "--shot-tick", "--replay", "--steps"];
+const CHECK_ARGS: [&str; 7] = ["--script", "--screenshot", "--shot-tick", "--replay", "--steps", "--hash-every", "--hash-detail"];
 
 /// The command line without the check's own arguments.
 pub fn strip_check_args(a: &[String]) -> Vec<String> {
@@ -119,6 +119,40 @@ impl Recording {
 pub fn state_hash(sim: &bytefield_sim::Sim) -> u64 {
     let bytes = bytefield_sim::replica::Snapshot::of(sim).delta(None).encode();
     bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
+}
+
+/// `--hash-every N`: every N ticks a line `HASH <tick> <hash>` in the log (the browser's console in a page), for a check
+/// that the same round, played from the same command line, runs the same in two builds (`scripts/consistency.mjs`).
+static HASH_EVERY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn set_hash_every(n: u64) {
+    HASH_EVERY.store(n, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// `--hash-detail N`: every N ticks the snapshot's parts in the log, one line each (`SNAP <tick> <part> <value>`), so
+/// that when two builds' hashes differ the comparison can name what differs.
+static HASH_DETAIL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn set_hash_detail(n: u64) {
+    HASH_DETAIL.store(n, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// After a tick: its hash in the log, if `--hash-every` asks for it, and its parts if `--hash-detail` does.
+pub fn log_hash(tick: u64, sim: &bytefield_sim::Sim) {
+    let n = HASH_EVERY.load(std::sync::atomic::Ordering::Relaxed);
+    if n > 0 && tick.is_multiple_of(n) {
+        info!("HASH {tick} {:016x}", state_hash(sim));
+    }
+    let n = HASH_DETAIL.load(std::sync::atomic::Ordering::Relaxed);
+    if n > 0 && tick.is_multiple_of(n) {
+        let s = bytefield_sim::replica::Snapshot::of(sim);
+        let mut lines = vec![format!("tickets {:?}", s.tickets), format!("points {:?}", s.points), format!("groups {:?}", s.groups), format!("modes {:?}", s.modes)];
+        lines.extend(s.players.iter().enumerate().map(|(i, p)| format!("player[{i}] {p:?}")));
+        lines.extend(s.actions.iter().enumerate().map(|(i, a)| format!("action[{i}] {a:?}")));
+        lines.extend(s.objects.iter().enumerate().map(|(i, o)| format!("object[{i}] {o:?}")));
+        // (one log event: a page's console is slow with hundreds)
+        info!("{}", lines.iter().map(|l| format!("SNAP {tick} {l}")).collect::<Vec<_>>().join("\n"));
+    }
 }
 
 /// The events in what a replay holds this tick: done as the spawn screen and the console did them.
