@@ -107,9 +107,10 @@ impl Plugin for HudPlugin {
 
 /// The system's DejaVu Sans (Arial on macOS, which has no DejaVu), where there is one, in place of Bevy's own font (which has no
 /// accents or `¡`, and the lexicon's texts need them).
-const SYSTEM_FONT: &[&str] = &["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", "C:\\Windows\\Fonts\\segoeui.ttf", "C:\\Windows\\Fonts\\arial.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf", "/Library/Fonts/Arial.ttf"];
+/// In a browser there are no system fonts: the page puts DejaVu's, shipped next to it, at `/fonts/`.
+const SYSTEM_FONT: &[&str] = &["/fonts/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", "C:\\Windows\\Fonts\\segoeui.ttf", "C:\\Windows\\Fonts\\arial.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf", "/Library/Fonts/Arial.ttf"];
 /// The scoreboard's, for its columns (Bevy's own where there is none).
-const MONO_FONT: &[&str] = &["/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", "/usr/share/fonts/TTF/DejaVuSansMono.ttf", "/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono.ttf", "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf", "C:\\Windows\\Fonts\\consola.ttf", "C:\\Windows\\Fonts\\cour.ttf", "/System/Library/Fonts/Supplemental/Courier New.ttf", "/Library/Fonts/Courier New.ttf"];
+const MONO_FONT: &[&str] = &["/fonts/DejaVuSansMono.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", "/usr/share/fonts/TTF/DejaVuSansMono.ttf", "/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono.ttf", "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf", "C:\\Windows\\Fonts\\consola.ttf", "C:\\Windows\\Fonts\\cour.ttf", "/System/Library/Fonts/Supplemental/Courier New.ttf", "/Library/Fonts/Courier New.ttf"];
 
 #[derive(Resource, Default)]
 struct Mono(Handle<Font>);
@@ -117,7 +118,7 @@ struct Mono(Handle<Font>);
 /// The first of these fonts there is.
 fn read_font(paths: &[&str]) -> Option<Font> {
     // TODO: with none of them, accents come out as boxes: Bevy's own font is ASCII only (not tried on Windows; seen on macOS, as `57□` for 57°, before Arial was in the list)
-    paths.iter().find_map(|p| std::fs::read(p).ok()).map(Font::from_bytes)
+    paths.iter().find_map(|p| bytefield_vfs::fs::read(p).ok()).map(Font::from_bytes)
 }
 
 /// Makes a system font with accents the default one (Bevy's has none).
