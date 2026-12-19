@@ -22,6 +22,12 @@ mod imp {
     pub fn is_dir(p: &Path) -> bool {
         p.is_dir()
     }
+
+    pub type File = std::fs::File;
+
+    pub fn open(p: &Path) -> io::Result<File> {
+        std::fs::File::open(p)
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -81,6 +87,23 @@ mod imp {
         Ok(out)
     }
 
+    /// A file's bytes, shared with the store (an archive is read where it lies, not copied).
+    pub struct Bytes(Arc<Vec<u8>>);
+
+    impl AsRef<[u8]> for Bytes {
+        fn as_ref(&self) -> &[u8] {
+            &self.0
+        }
+    }
+
+    pub type File = io::Cursor<Bytes>;
+
+    pub fn open(p: &Path) -> io::Result<File> {
+        let files = FILES.read().unwrap();
+        let b = files.get(&key(p)).cloned().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, p.display().to_string()))?;
+        Ok(io::Cursor::new(Bytes(b)))
+    }
+
     pub fn is_dir(p: &Path) -> bool {
         let k = key(p);
         let prefix = if k == "/" { k } else { k + "/" };
@@ -91,6 +114,14 @@ mod imp {
 /// Puts a file in memory for the browser build, which has no disk (the page fetches them).
 #[cfg(target_arch = "wasm32")]
 pub use imp::add;
+
+/// A file to read in parts (`Read + Seek`): natively the disk's, in a browser the one in memory.
+pub use imp::File;
+
+/// A file, opened to read in parts (an archive's table, then its entries).
+pub fn open(p: impl AsRef<Path>) -> io::Result<File> {
+    imp::open(p.as_ref())
+}
 
 /// A whole file.
 pub fn read(p: impl AsRef<Path>) -> io::Result<Vec<u8>> {

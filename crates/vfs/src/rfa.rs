@@ -11,7 +11,7 @@
 //! u32 csize, u32 ucsize, u32 data offset (relative to the end of this header block). Each
 //! segment is an independent LZO1X stream. Everything is little-endian.
 
-use std::fs::File;
+use crate::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -47,8 +47,10 @@ fn u32_at(buf: &[u8], pos: usize) -> io::Result<u32> {
 impl Archive {
     pub fn open(path: impl AsRef<Path>) -> io::Result<Archive> {
         let path = path.as_ref().to_path_buf();
-        let mut file = File::open(&path)?;
-        let len = file.metadata()?.len();
+        // (through `crate::fs`: in a browser the archive is in memory)
+        let mut file = crate::fs::open(&path)?;
+        let len = file.seek(SeekFrom::End(0))?;
+        file.seek(SeekFrom::Start(0))?;
         let mut head = [0u8; 8];
         file.read_exact(&mut head)?;
         let table = u32_at(&head, 0)? as u64;
