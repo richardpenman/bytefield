@@ -393,12 +393,14 @@ pub fn apply(
     *last = Some(g);
     let temporal = g.aa == Aa::Taa;
     // (the depth prepass speeds up an integrated GPU, which shares memory with the CPU and saves overdraw there, and costs ~10 % on a
-    // discrete one in the densest scene; `BYTEFIELD_PREPASS=1|0` forces it on or off)
+    // discrete one in the densest scene; `BYTEFIELD_PREPASS=1|0` forces it on or off. Never in a browser: on WebGL2 the
+    // shaders are translated to GLSL, which cannot `textureLoad` the prepass's depth, so Bevy's alpha-blend pipeline fails
+    // and the app quits as the level starts (Chrome on an Apple M1, an integrated GPU))
     let integrated = adapter.as_ref().is_some_and(|a| format!("{:?}", a.device_type) == "IntegratedGpu");
     let prepass = match std::env::var("BYTEFIELD_PREPASS").as_deref() {
         Ok("1") => true,
         Ok("0") => false,
-        _ => integrated,
+        _ => integrated && !cfg!(target_arch = "wasm32"),
     };
     if last_prepass.replace(prepass) != Some(prepass) {
         bevy::log::info!("graphics: depth prepass forced by the adapter or BYTEFIELD_PREPASS: {prepass} (integrated GPU: {integrated}, adapter known: {})", adapter.is_some());
