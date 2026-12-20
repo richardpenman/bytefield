@@ -51,6 +51,9 @@ libc = "0.2"
 [features]
 default = ["audio"]
 audio = ["dep:cpal"]
+# The browser build on WebGPU instead of WebGL2 (Bevy's `webgpu` overrides its `webgl2`: such a build runs only where the
+# browser has WebGPU, so scripts/build-web makes both and the page picks). Only for wasm32.
+webgpu = ["bevy/webgpu"]
 
 [dev-dependencies]
 bytefield-testdata = { path = "../testdata" }

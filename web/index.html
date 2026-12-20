@@ -28,14 +28,26 @@
   <div id="picked" class="note"></div>
 </div>
 <script type="module">
-  // The browser build of Bytefield (experimental): bytefield.js and bytefield_bg.wasm, made by wasm-bindgen from the
-  // client built for wasm32-unknown-unknown. No game data is served: the page reads the player's own copy, chosen in
-  // the page (folder.js), or with `?pack=` a free pack served next to it.
+  // The browser build of Bytefield (experimental): bytefield.js and bytefield_bg.wasm (WebGL2), bytefield-webgpu.js and
+  // bytefield-webgpu_bg.wasm (WebGPU), made by wasm-bindgen from the client built for wasm32-unknown-unknown. No game
+  // data is served: the page reads the player's own copy, chosen in the page (folder.js), or with `?pack=` a free pack
+  // served next to it.
   // (scripts/build-web puts the build's commit and time here; it is in the console and in the game files' addresses, so a
   // browser never runs an old copy it kept)
   const BUILD = 'dev';
   console.log('Bytefield build', BUILD);
-  const { default: init } = await import('./bytefield.js?v=' + encodeURIComponent(BUILD));
+  // WebGPU where the browser has it (Bevy's fuller renderer: compute shaders, depth read in the shaders), else WebGL2;
+  // `?gpu=webgl2` or `?gpu=webgpu` chooses. A site built with WEBGPU=0 has only the WebGL2 one.
+  async function pickGpu() {
+    const asked = new URLSearchParams(location.search).get('gpu');
+    if (asked === 'webgl2' || asked === 'webgpu') return asked;
+    try { return navigator.gpu && await navigator.gpu.requestAdapter() ? 'webgpu' : 'webgl2'; } catch { return 'webgl2'; }
+  }
+  let gpu = await pickGpu(), init;
+  const v = '?v=' + encodeURIComponent(BUILD);
+  try { ({ default: init } = await import((gpu === 'webgpu' ? './bytefield-webgpu.js' : './bytefield.js') + v)); }
+  catch (e) { if (gpu !== 'webgpu') throw e; gpu = 'webgl2'; ({ default: init } = await import('./bytefield.js' + v)); }
+  console.log('Bytefield renderer', gpu);
   import { gameFiles, modsIn, readAll } from './folder.js';
   document.getElementById('bytefield').addEventListener('contextmenu', e => e.preventDefault());
   // (the game draws over the page from its first frames on: the loading text goes once it is up)
@@ -110,7 +122,7 @@
     const l = (navigator.language || '').slice(0, 2).toLowerCase();
     if (args && !args.includes('--lang') && ['en', 'fr', 'it', 'es', 'de'].includes(l)) args.push('--lang', l);
   }
-  (pack ? fetchPack() : pickFolder()).then(() => { browserLanguage(); watchStart(); return fetchFonts(); }).then(() => init({ module_or_path: './bytefield_bg.wasm?v=' + encodeURIComponent(BUILD) })).catch(e => {
+  (pack ? fetchPack() : pickFolder()).then(() => { browserLanguage(); watchStart(); return fetchFonts(); }).then(() => init({ module_or_path: (gpu === 'webgpu' ? './bytefield-webgpu_bg.wasm' : './bytefield_bg.wasm') + v })).catch(e => {
     if (ready) clearInterval(ready);
     // (winit leaves its event loop by throwing: that one is expected)
     if (!String(e).includes('Using exceptions for control flow')) {
