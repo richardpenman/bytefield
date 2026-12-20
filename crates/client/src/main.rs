@@ -455,7 +455,9 @@ fn launch(mut args: Args, sp: &mut Spawn) -> Result<(), String> {
         args.mode = if has.is_empty() || has.contains(&"conquest") { "conquest".into() } else { has[0].to_string() };
         info!("mode {} ({} brings {:?})", args.mode, args.level, has);
     }
+    let started = bevy::platform::time::Instant::now();
     let world: &'static World = Box::leak(Box::new(World::load(&args.game, &args.mod_name, &args.level, &args.mode).map_err(|e| format!("{}: {e}", args.level))?));
+    info!("level {}: read in {:.1} s", args.level, started.elapsed().as_secs_f32());
     let mut hosting = None;
     let net = match net {
         Some(n) => Some(n),
