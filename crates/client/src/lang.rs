@@ -145,14 +145,16 @@ pub fn ours(key: &str) -> Option<&'static str> {
 }
 
 /// The language the system asks for (`LC_ALL`, `LC_MESSAGES`, `LANG`; on Windows, which sets none of them, the user's
-/// `LocaleName`; on the first screen nobody has chosen one yet), else English.
+/// `LocaleName`; on macOS, where an app started from the Finder gets none either, the first of the user's languages;
+/// on the first screen nobody has chosen one yet), else English.
 pub fn system_language() -> &'static str {
     system_language_known().unwrap_or("English")
 }
 
-/// The system's language (LC_ALL, LC_MESSAGES, LANG, or Windows' LocaleName), if it is one of the lexicon's.
+/// The system's language (LC_ALL, LC_MESSAGES, LANG, Windows' LocaleName, or macOS' first preferred language), if it is
+/// one of the lexicon's.
 pub fn system_language_known() -> Option<&'static str> {
-    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())).or_else(windows_locale).unwrap_or_default();
+    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())).or_else(windows_locale).or_else(macos_locale).unwrap_or_default();
     crate::settings::language_name(locale.split(['_', '-', '.', '@']).next().unwrap_or(""))
 }
 
@@ -169,6 +171,21 @@ fn windows_locale() -> Option<String> {
     }
     let out = std::process::Command::new("reg").args(["query", "HKCU\\Control Panel\\International", "/v", "LocaleName"]).output().ok()?;
     locale_in_reg_query(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The first language in what `defaults read -g AppleLanguages` prints (`(\n    "en-US",\n    "fr-FR"\n)`; quotes only
+/// around values with a `-`).
+fn first_in_apple_languages(out: &str) -> Option<String> {
+    out.lines().map(|l| l.trim().trim_end_matches(',').trim_matches('"')).find(|l| !l.is_empty() && *l != "(" && *l != ")").map(str::to_string)
+}
+
+/// The user's first language in System Settings → General → Language & Region.
+fn macos_locale() -> Option<String> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let out = std::process::Command::new("defaults").args(["read", "-g", "AppleLanguages"]).output().ok()?;
+    first_in_apple_languages(&String::from_utf8_lossy(&out.stdout))
 }
 
 /// `key`: the lexicon's text, else ours, else the key itself.
@@ -204,5 +221,14 @@ mod tests {
         }
         assert_eq!(fill("{1}: la pierde {0}", &["el Eje", "Tobruk"]), "Tobruk: la pierde el Eje");
         assert_eq!(locale_in_reg_query("\r\nHKEY_CURRENT_USER\\Control Panel\\International\r\n    LocaleName    REG_SZ    es-ES\r\n").as_deref(), Some("es-ES"));
+    }
+
+    /// `defaults read -g AppleLanguages` lists the user's languages in order, quoting those with a `-`.
+    #[test]
+    fn the_first_of_macos_languages_is_taken() {
+        assert_eq!(first_in_apple_languages("(\n    \"en-US\",\n    \"fr-FR\"\n)\n").as_deref(), Some("en-US"));
+        assert_eq!(first_in_apple_languages("(\n    de,\n    \"en-GB\"\n)\n").as_deref(), Some("de"));
+        assert_eq!(first_in_apple_languages("(\n)\n"), None);
+        assert_eq!(crate::settings::language_name("en-US".split(['_', '-', '.', '@']).next().unwrap()), Some("English"));
     }
 }
