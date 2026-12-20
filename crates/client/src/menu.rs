@@ -1454,8 +1454,11 @@ fn scale(windows: Query<&Window>, mut ui: ResMut<UiScale>) {
 }
 
 /// After the "loading" text has shown: what was chosen goes to `main`, and the menu goes away.
-fn load(mut commands: Commands, keys: Res<ButtonInput<KeyCode>>, mut menu: ResMut<Menu>, mut settings: ResMut<Settings>, roots: Query<Entity, Or<(With<Root>, With<MenuCamera>)>>, mut ui: ResMut<UiScale>) {
-    let Some(n) = menu.loading else { return };
+fn load(mut commands: Commands, keys: Res<ButtonInput<KeyCode>>, mut menu: ResMut<Menu>, mut settings: ResMut<Settings>, roots: Query<Entity, Or<(With<Root>, With<MenuCamera>)>>, mut ui: ResMut<UiScale>, time: Res<Time<Real>>, mut since: Local<Option<f32>>) {
+    let Some(n) = menu.loading else {
+        *since = None;
+        return;
+    };
     if keys.just_pressed(KeyCode::Escape) {
         menu.loading = None;
         menu.dirty = true;
@@ -1465,6 +1468,13 @@ fn load(mut commands: Commands, keys: Res<ButtonInput<KeyCode>>, mut menu: ResMu
         menu.loading = Some(n - 1);
         return;
     }
+    // (and in a browser a second as well: the frames alone did not do on a Mac drawing 120 a second, whose page stayed
+    // grey, the loading screen drawn but not yet shown when the load stopped everything)
+    let now = time.elapsed_secs();
+    if cfg!(target_arch = "wasm32") && now - *since.get_or_insert(now) < 1.0 {
+        return;
+    }
+    *since = None;
     let m = &*menu;
     if m.page == Page::Join {
         let a = m.address.trim().to_string();

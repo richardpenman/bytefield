@@ -95,6 +95,8 @@ pub fn start(s: Setup, commands: &mut Commands) {
     }
     let template = bytefield_sim::replica::soldier_template(team);
     if s.bots > 0 && s.net.is_none() && !on_orig {
+        // (timed: in a browser, with no disk to cache them on, their navigation mesh and cover points are made at each load)
+        let started = bevy::platform::time::Instant::now();
         sim.enable_bots();
         // to film a mind against another (as `tournament3 --a --b`): BYTEFIELD_MINDS="1=bots:cover-fight;2=bots"
         if let Ok(v) = std::env::var("BYTEFIELD_MINDS") {
@@ -111,6 +113,7 @@ pub fn start(s: Setup, commands: &mut Commands) {
             let p = sim.join(0, true);
             sim.players[p].kit = (i / 2) % 5;
         }
+        info!("bots: {} joined in {:.1} s", s.bots, started.elapsed().as_secs_f32());
     }
     info!("{n} vehicles; the player in team {team}{}", if s.net.is_some() { " (on a server)" } else { "" });
     let cam = crate::level::before_spawn_camera(s.world, team);
