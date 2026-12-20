@@ -31,7 +31,11 @@
   // The browser build of Bytefield (experimental): bytefield.js and bytefield_bg.wasm, made by wasm-bindgen from the
   // client built for wasm32-unknown-unknown. No game data is served: the page reads the player's own copy, chosen in
   // the page (folder.js), or with `?pack=` a free pack served next to it.
-  import init from './bytefield.js';
+  // (scripts/build-web puts the build's commit and time here; it is in the console and in the game files' addresses, so a
+  // browser never runs an old copy it kept)
+  const BUILD = 'dev';
+  console.log('Bytefield build', BUILD);
+  const { default: init } = await import('./bytefield.js?v=' + encodeURIComponent(BUILD));
   import { gameFiles, modsIn, readAll } from './folder.js';
   document.getElementById('bytefield').addEventListener('contextmenu', e => e.preventDefault());
   // (the game draws over the page from its first frames on: the loading text goes once it is up)
@@ -106,7 +110,7 @@
     const l = (navigator.language || '').slice(0, 2).toLowerCase();
     if (args && !args.includes('--lang') && ['en', 'fr', 'it', 'es', 'de'].includes(l)) args.push('--lang', l);
   }
-  (pack ? fetchPack() : pickFolder()).then(() => { browserLanguage(); watchStart(); return fetchFonts(); }).then(() => init()).catch(e => {
+  (pack ? fetchPack() : pickFolder()).then(() => { browserLanguage(); watchStart(); return fetchFonts(); }).then(() => init({ module_or_path: './bytefield_bg.wasm?v=' + encodeURIComponent(BUILD) })).catch(e => {
     if (ready) clearInterval(ready);
     // (winit leaves its event loop by throwing: that one is expected)
     if (!String(e).includes('Using exceptions for control flow')) {

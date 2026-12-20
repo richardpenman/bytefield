@@ -16,7 +16,10 @@ have=$("$wb" --version 2>/dev/null | awk '{print $2}') || true
 cargo build --release --target wasm32-unknown-unknown -p bytefield-client --no-default-features
 rm -rf "$out" && mkdir -p "$out"
 "$wb" --no-typescript --target web --out-dir "$out" --out-name bytefield target/wasm32-unknown-unknown/release/bytefield.wasm
-cp web/index.html web/folder.js "$out/"
+cp web/folder.js "$out/"
+# (the build's stamp: in the console, and in the addresses of the game's files)
+stamp="$(git rev-parse --short HEAD 2>/dev/null || echo local)$(git diff --quiet HEAD -- 2>/dev/null || echo +)-$(date -u +%Y%m%d%H%M)"
+sed "s|const BUILD = 'dev';|const BUILD = '$stamp';|" web/index.html > "$out/index.html"
 fonts=""
 for d in "${DEJAVU:-}" /usr/share/fonts/truetype/dejavu /usr/share/fonts/TTF /usr/share/fonts/dejavu-sans-fonts /opt/homebrew/share/fonts /usr/local/share/fonts; do
   if [ -n "$d" ] && [ -f "$d/DejaVuSans.ttf" ] && [ -f "$d/DejaVuSansMono.ttf" ]; then fonts=$d; break; fi
