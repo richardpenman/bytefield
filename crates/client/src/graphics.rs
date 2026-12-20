@@ -72,6 +72,8 @@ pub const VIDEO: &[Row] = &[Row::Profile, Row::Aa, Row::Sharpen, Row::Aniso, Row
 /// On the general page, under the volume and the language
 pub const GENERAL: &[Row] = &[Row::ViewDistance, Row::Fov, Row::Vsync, Row::Fullscreen];
 pub const EFFECTS: &[Row] = &[Row::Bloom, Row::Look, Row::Vignette, Row::MotionBlur, Row::Ssao, Row::ContactShadows, Row::Oit, Row::Dof, Row::WaterFx, Row::Grass, Row::Clouds, Row::Decals, Row::Heat, Row::Relief, Row::Aerial];
+/// The browser build on WebGL2 (not the `webgpu` one): no compute shaders, and its GLSL cannot read a depth texture.
+pub const WEBGL2: bool = cfg!(all(target_arch = "wasm32", not(feature = "webgpu")));
 
 const SHARPEN: &[f32] = &[0.0, 0.2, 0.4, 0.6];
 const ANISO: &[f32] = &[1.0, 2.0, 4.0, 8.0, 16.0];
@@ -393,14 +395,14 @@ pub fn apply(
     *last = Some(g);
     let temporal = g.aa == Aa::Taa;
     // (the depth prepass speeds up an integrated GPU, which shares memory with the CPU and saves overdraw there, and costs ~10 % on a
-    // discrete one in the densest scene; `BYTEFIELD_PREPASS=1|0` forces it on or off. Never in a browser: on WebGL2 the
-    // shaders are translated to GLSL, which cannot `textureLoad` the prepass's depth, so Bevy's alpha-blend pipeline fails
-    // and the app quits as the level starts (Chrome on an Apple M1, an integrated GPU))
+    // discrete one in the densest scene; `BYTEFIELD_PREPASS=1|0` forces it on or off. Never on WebGL2: there the shaders are
+    // translated to GLSL, which cannot `textureLoad` the prepass's depth, so Bevy's alpha-blend pipeline fails and the app
+    // quits as the level starts (Chrome on an Apple M1, an integrated GPU); WebGPU reads it as a desktop does)
     let integrated = adapter.as_ref().is_some_and(|a| format!("{:?}", a.device_type) == "IntegratedGpu");
     let prepass = match std::env::var("BYTEFIELD_PREPASS").as_deref() {
         Ok("1") => true,
         Ok("0") => false,
-        _ => integrated && !cfg!(target_arch = "wasm32"),
+        _ => integrated && !WEBGL2,
     };
     if last_prepass.replace(prepass) != Some(prepass) {
         bevy::log::info!("graphics: depth prepass forced by the adapter or BYTEFIELD_PREPASS: {prepass} (integrated GPU: {integrated}, adapter known: {})", adapter.is_some());

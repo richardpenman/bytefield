@@ -5,7 +5,8 @@
 # Needs: rustup's wasm32-unknown-unknown target, and wasm-bindgen of the version in Cargo.lock
 # (`cargo install wasm-bindgen-cli --version <it>`), or WASM_BINDGEN=<its path>. The fonts: DejaVu Sans and Sans Mono from
 # DEJAVU=<folder>, else the system's (a browser has none of its own, and Bevy's font has no accents); without them the
-# page still works, with Bevy's font.
+# page still works, with Bevy's font. Two builds: WebGL2 (bytefield.js) and WebGPU (bytefield-webgpu.js, the client's
+# `webgpu` feature); the page takes the WebGPU one where the browser has it. WEBGPU=0: the WebGL2 one only.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out="${1:-target/web}"
@@ -13,9 +14,14 @@ wb="${WASM_BINDGEN:-wasm-bindgen}"
 want=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
 have=$("$wb" --version 2>/dev/null | awk '{print $2}') || true
 [ "$have" = "$want" ] || { echo "wasm-bindgen $want needed (found: ${have:-none}): cargo install wasm-bindgen-cli --version $want" >&2; exit 1; }
-cargo build --release --target wasm32-unknown-unknown -p bytefield-client --no-default-features
 rm -rf "$out" && mkdir -p "$out"
+# (one after the other: both builds link target/wasm32-unknown-unknown/release/bytefield.wasm)
+cargo build --release --target wasm32-unknown-unknown -p bytefield-client --no-default-features
 "$wb" --no-typescript --target web --out-dir "$out" --out-name bytefield target/wasm32-unknown-unknown/release/bytefield.wasm
+if [ "${WEBGPU:-1}" != 0 ]; then
+  cargo build --release --target wasm32-unknown-unknown -p bytefield-client --no-default-features --features webgpu
+  "$wb" --no-typescript --target web --out-dir "$out" --out-name bytefield-webgpu target/wasm32-unknown-unknown/release/bytefield.wasm
+fi
 cp web/folder.js "$out/"
 # (the build's stamp: in the console, and in the addresses of the game's files)
 stamp="$(git rev-parse --short HEAD 2>/dev/null || echo local)$(git diff --quiet HEAD -- 2>/dev/null || echo +)-$(date -u +%Y%m%d%H%M)"
