@@ -510,7 +510,10 @@ impl Menu {
 
 /// Frames the loading screen shows before the level loads (and stops everything: `launch`). `BYTEFIELD_LOAD_FRAMES`, to capture it.
 fn load_frames() -> u32 {
-    std::env::var("BYTEFIELD_LOAD_FRAMES").ok().and_then(|n| n.parse().ok()).unwrap_or(2)
+    // (in a browser 2 were not enough: the menu had gone and the loading screen was not drawn yet, so the page stayed an
+    // empty grey for the minutes a level takes there; found by a screenshot at the second frame, in a headless Chrome)
+    let default = if cfg!(target_arch = "wasm32") { 20 } else { 2 };
+    std::env::var("BYTEFIELD_LOAD_FRAMES").ok().and_then(|n| n.parse().ok()).unwrap_or(default)
 }
 
 /// Where a level's `setLoadPicture` is in the archives, without its extension. Its name goes from `menu/Texture` (`Load/Desert.tga`; Liberation_of_Caen's XPack levels: `../../bf1942/levels/…`), or is in the level's own `Menu/Texture` (GC's `Load/hoth.tga`).
