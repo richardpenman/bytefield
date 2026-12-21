@@ -306,11 +306,11 @@ fn setup(mut sp: Spawn) {
         }
         return;
     }
-    launch(args, &mut sp).expect("the round");
+    launch(args, &mut sp, None).expect("the round");
 }
 
 /// The menu's choice: the round it asked for, with the command line's other options.
-fn from_menu(chosen: Res<menu::Chosen>, settings: Res<settings::Settings>, mut sp: Spawn) {
+fn from_menu(chosen: Res<menu::Chosen>, settings: Res<settings::Settings>, preloaded: Option<ResMut<menu::Preloaded>>, mut sp: Spawn) {
     let mut args = parse_args().expect("arguments");
     (args.mod_name, args.level, args.mode, args.team, args.bots) = (chosen.mod_name.clone(), chosen.level.clone(), chosen.mode.clone(), chosen.team, chosen.bots);
     args.connect = chosen.connect.clone();
@@ -320,7 +320,10 @@ fn from_menu(chosen: Res<menu::Chosen>, settings: Res<settings::Settings>, mut s
     sp.commands.remove_resource::<menu::Chosen>();
     let (game, mod_name) = (args.game.clone(), args.mod_name.clone());
     let page = if args.connect.is_some() { menu::Page::Join } else { menu::Page::CreateGame };
-    let result = launch(args, &mut sp);
+    // (the level the menu read while its loading screen showed, if it is this one)
+    sp.commands.remove_resource::<menu::Preloaded>();
+    let world = preloaded.and_then(|mut p| (p.mod_name == args.mod_name && p.level == args.level && p.mode == args.mode && args.connect.is_none()).then(|| p.world.take()).flatten());
+    let result = launch(args, &mut sp, world);
     if result.is_ok() {
         sp.commands.insert_resource(menu::JustLoaded::new(page));
     }
@@ -435,7 +438,8 @@ fn memory_log(time: Res<Time<bevy::time::Real>>, mut last: Local<f32>) {
     debug!("memory in use {} MB, kept free {} MB", (i.uordblks + i.hblkhd) >> 20, i.fordblks >> 20);
 }
 
-fn launch(mut args: Args, sp: &mut Spawn) -> Result<(), String> {
+/// The round of `args`: its level `preloaded`, when the menu has read it already.
+fn launch(mut args: Args, sp: &mut Spawn, preloaded: Option<Box<World>>) -> Result<(), String> {
     let commands = &mut sp.commands;
     let net = match args.connect.clone() {
         Some(addr) => {
@@ -455,9 +459,15 @@ fn launch(mut args: Args, sp: &mut Spawn) -> Result<(), String> {
         args.mode = if has.is_empty() || has.contains(&"conquest") { "conquest".into() } else { has[0].to_string() };
         info!("mode {} ({} brings {:?})", args.mode, args.level, has);
     }
-    let started = bevy::platform::time::Instant::now();
-    let world: &'static World = Box::leak(Box::new(World::load(&args.game, &args.mod_name, &args.level, &args.mode).map_err(|e| format!("{}: {e}", args.level))?));
-    info!("level {}: read in {:.1} s", args.level, started.elapsed().as_secs_f32());
+    let world: &'static World = match preloaded {
+        Some(w) => Box::leak(w),
+        None => {
+            let started = bevy::platform::time::Instant::now();
+            let w = Box::leak(Box::new(World::load(&args.game, &args.mod_name, &args.level, &args.mode).map_err(|e| format!("{}: {e}", args.level))?));
+            info!("level {}: read in {:.1} s", args.level, started.elapsed().as_secs_f32());
+            w
+        }
+    };
     let mut hosting = None;
     let net = match net {
         Some(n) => Some(n),

@@ -150,6 +150,14 @@ pub struct Menu {
     asking: Option<Ask>,
     /// frames left before loading (the "loading" text shows first)
     loading: Option<u32>,
+    /// in a browser, the level read while the loading screen shows and its bots' ground being made ([`PRELOAD`])
+    preload: Option<Box<bytefield_sim::World>>,
+    /// the level could not be read for [`Menu::preload`]: `launch` reads it again and says why
+    preload_failed: bool,
+    /// the time the last frame's piece of [`Menu::preload`] took, s
+    preload_work: f32,
+    /// when [`Menu::preload`]'s level was read, and the seconds since then last said in the log
+    preload_since: Option<(bevy::platform::time::Instant, u32)>,
     /// a check's steps: press start this many frames after opening
     auto_start: Option<u32>,
     frames: u32,
@@ -175,6 +183,26 @@ pub struct Menu {
     /// a pack's or a mod's folder being typed on the options' page, and what adding the last one said (its line, or why not)
     folder: String,
     folder_said: Option<Result<String, String>>,
+}
+
+/// In a browser, the level is read and its bots' ground made (the navigation mesh and the cover points,
+/// [`bytefield_sim::World::prepare_bots`]) while the loading screen shows, a piece each frame, its bar filling: made in
+/// `launch` at once, they stopped the page, frozen, for as long as they took (Omaha in headless Chrome: 17 s), and a
+/// browser can tell the person the page is not answering. On the desktop they come from the cache next to the game's tree
+/// or are built on several threads, in `launch`.
+const PRELOAD: bool = cfg!(target_arch = "wasm32");
+
+/// The loading bar's fill, as wide as the share of the load done ([`PRELOAD`]).
+#[derive(Component)]
+struct LoadFill;
+
+/// The level [`Menu::preload`] read, for `launch`.
+#[derive(Resource)]
+pub struct Preloaded {
+    pub mod_name: String,
+    pub level: String,
+    pub mode: String,
+    pub world: Option<Box<bytefield_sim::World>>,
 }
 
 /// What the menu chose, for `main` to load.
@@ -417,6 +445,10 @@ impl Menu {
             dirty: true,
             asking: None,
             loading: None,
+            preload: None,
+            preload_failed: false,
+            preload_work: 0.0,
+            preload_since: None,
             auto_start,
             frames: 0,
             in_game: false,
@@ -672,7 +704,8 @@ fn build(mut commands: Commands, mut menu: ResMut<Menu>, settings: Res<Settings>
                     p.spawn((rect(10.0, 6.0, 268.0, 16.0), title));
                     p.spawn((rect(17.0, 33.0, 260.0, 18.0), BackgroundColor(Color::srgb(0.5468, 0.5468, 0.5468))));
                     p.spawn((rect(18.0, 34.0, 257.0, 16.0), BackgroundColor(Color::BLACK)));
-                    p.spawn((rect(19.0, 35.0, 256.0, 14.0), picture(fill)));
+                    // (empty to begin with where it fills as the level loads)
+                    p.spawn((rect(19.0, 35.0, if PRELOAD { 0.0 } else { 256.0 }, 14.0), picture(fill), LoadFill));
                 });
                 let mut cancel = crate::bmfont::BmText::new("standard6", CANCEL_TEXT, 1.0, 400.0, Justify::Center, false);
                 cancel.text = cancel_title;
@@ -1454,13 +1487,14 @@ fn scale(windows: Query<&Window>, mut ui: ResMut<UiScale>) {
 }
 
 /// After the "loading" text has shown: what was chosen goes to `main`, and the menu goes away.
-fn load(mut commands: Commands, keys: Res<ButtonInput<KeyCode>>, mut menu: ResMut<Menu>, mut settings: ResMut<Settings>, roots: Query<Entity, Or<(With<Root>, With<MenuCamera>)>>, mut ui: ResMut<UiScale>, time: Res<Time<Real>>, mut since: Local<Option<f32>>) {
+fn load(mut commands: Commands, keys: Res<ButtonInput<KeyCode>>, mut menu: ResMut<Menu>, mut settings: ResMut<Settings>, roots: Query<Entity, Or<(With<Root>, With<MenuCamera>)>>, mut ui: ResMut<UiScale>, time: Res<Time<Real>>, mut since: Local<Option<f32>>, mut fill: Query<&mut Node, With<LoadFill>>) {
     let Some(n) = menu.loading else {
         *since = None;
         return;
     };
     if keys.just_pressed(KeyCode::Escape) {
         menu.loading = None;
+        (menu.preload, menu.preload_failed) = (None, false);
         menu.dirty = true;
         return;
     }
@@ -1474,7 +1508,9 @@ fn load(mut commands: Commands, keys: Res<ButtonInput<KeyCode>>, mut menu: ResMu
     if cfg!(target_arch = "wasm32") && now - *since.get_or_insert(now) < 1.0 {
         return;
     }
-    *since = None;
+    if PRELOAD && menu.page != Page::Join && !menu.preload_failed && !preload(&mut menu, &mut fill, time.delta_secs()) {
+        return;
+    }
     let m = &*menu;
     if m.page == Page::Join {
         let a = m.address.trim().to_string();
@@ -1493,11 +1529,61 @@ fn load(mut commands: Commands, keys: Res<ButtonInput<KeyCode>>, mut menu: ResMu
     if m.in_game {
         commands.insert_resource(Teardown);
     }
+    if let Some(world) = menu.preload.take() {
+        let m = &*menu;
+        let mode = m.modes().get(m.mode).map_or("conquest", |&i| MODES[i].0);
+        commands.insert_resource(Preloaded { mod_name: m.mods[m.mod_index].clone(), level: m.levels[m.level].name.clone(), mode: mode.into(), world: Some(world) });
+    }
     for e in &roots {
         commands.entity(e).despawn();
     }
     ui.0 = 1.0;
     commands.remove_resource::<Menu>();
+}
+
+/// A frame's piece of [`PRELOAD`]: the level read (at once: a second or two), then its bots' ground made for four times
+/// what the rest of the last frame took (`frame`, s, the whole of it), between 30 ms and 1 s: most of the time goes to the
+/// load wherever the frames are slow to draw (25 ms a frame left headless Chrome's software drawing 95 % of it, the ground
+/// 11 % made in two minutes), and the page answers within a second or so. Whether all is ready.
+fn preload(menu: &mut Menu, fill: &mut Query<&mut Node, With<LoadFill>>, frame: f32) -> bool {
+    // (of the bar, the share that is reading the level: in headless Chrome Omaha read in 1.5 s, its bots' ground in 17)
+    const READ: f32 = 0.1;
+    let Some(world) = &menu.preload else {
+        let l = &menu.levels[menu.level];
+        let mode = menu.modes().get(menu.mode).map_or("conquest", |&i| MODES[i].0);
+        let started = bevy::platform::time::Instant::now();
+        match bytefield_sim::World::load(&menu.game, &menu.mods[menu.mod_index], &l.name, mode) {
+            Ok(w) => {
+                info!("level {}: read in {:.1} s", l.name, started.elapsed().as_secs_f32());
+                menu.preload = Some(Box::new(w));
+                menu.preload_since = Some((bevy::platform::time::Instant::now(), 0));
+            }
+            // (`launch` reads it again, and says why)
+            Err(_) => menu.preload_failed = true,
+        }
+        for mut f in fill.iter_mut() {
+            f.width = Val::Px(256.0 * READ);
+        }
+        return menu.preload_failed;
+    };
+    let budget = (4.0 * (frame - menu.preload_work).max(0.0)).clamp(0.03, 1.0);
+    let started = bevy::platform::time::Instant::now();
+    let done = if menu.bots == 0 { 1.0 } else { world.prepare_bots(std::time::Duration::from_secs_f32(budget)) };
+    menu.preload_work = started.elapsed().as_secs_f32();
+    // (every 5 s, and once made: what a slow load spends its time on)
+    if let Some((since, said)) = &mut menu.preload_since {
+        let t = since.elapsed().as_secs_f32();
+        if done >= 1.0 {
+            info!("bots' ground: made in {t:.1} s");
+        } else if t as u32 >= *said + 5 {
+            *said = t as u32;
+            info!("bots' ground: {:.0} % in {t:.0} s (a frame {:.0} ms, {:.0} of them the load)", done * 100.0, frame * 1e3, menu.preload_work * 1e3);
+        }
+    }
+    for mut f in fill.iter_mut() {
+        f.width = Val::Px(256.0 * (READ + (1.0 - READ) * done));
+    }
+    done >= 1.0
 }
 
 #[cfg(test)]

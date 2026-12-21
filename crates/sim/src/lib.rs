@@ -183,6 +183,8 @@ pub struct World {
     navmesh: std::sync::OnceLock<std::sync::Arc<navmesh::NavMesh>>,
     /// the cover points over the mesh, on first use ([`World::cover_points`])
     cover: std::sync::OnceLock<std::sync::Arc<cover::CoverPoints>>,
+    /// the mesh being built a piece at a time ([`World::prepare_bots`])
+    navmesh_steps: std::sync::Mutex<Option<navmesh::Steps>>,
 }
 
 impl World {
@@ -196,7 +198,7 @@ impl World {
         // a reference run of the original)
         vfs.mount_level_assets(&dir);
         Ok(World {
-            vfs, db, level, obstacles: Default::default(), obstacle_grid: Default::default(), physics_boxes: Default::default(), bounding_radii: Default::default(), round_shares: Default::default(), carried: Default::default(), materials: Default::default(), animations: Default::default(), sectors: Default::default(), nav_maps: Default::default(), mode: session::game_play_mode(mode).to_string(), game: game.to_path_buf(), navmesh: Default::default(), cover: Default::default(),
+            vfs, db, level, obstacles: Default::default(), obstacle_grid: Default::default(), physics_boxes: Default::default(), bounding_radii: Default::default(), round_shares: Default::default(), carried: Default::default(), materials: Default::default(), animations: Default::default(), sectors: Default::default(), nav_maps: Default::default(), mode: session::game_play_mode(mode).to_string(), game: game.to_path_buf(), navmesh: Default::default(), cover: Default::default(), navmesh_steps: Default::default(),
         })
     }
 
@@ -213,6 +215,42 @@ impl World {
                 std::sync::Arc::new(navmesh::NavMesh::load_or_build(self, &p, 4, &navmesh::NavMesh::default_cache_dir(&self.game)).0)
             })
             .clone()
+    }
+
+    /// [`World::navmesh`] and [`World::cover_points`] made a piece at a time: works for about `budget` (a step of the mesh's
+    /// build, [`navmesh::Steps`], or the cover points, a few tenths of a second, at once) and says how far they are, 0 to 1;
+    /// 1, both made, and the calls above answer at once. The same mesh and points as made at once, read from the cache and
+    /// written to it alike: for a browser, whose page would otherwise stop for the whole build.
+    pub fn prepare_bots(&self, budget: std::time::Duration) -> f32 {
+        // (of the work, the share that is the mesh)
+        const MESH: f32 = 0.95;
+        if self.cover.get().is_some() {
+            return 1.0;
+        }
+        if self.navmesh.get().is_some() {
+            self.cover_points();
+            return 1.0;
+        }
+        let p = navmesh::Params::infantry(self);
+        let dir = navmesh::NavMesh::default_cache_dir(&self.game);
+        let mut steps = self.navmesh_steps.lock().unwrap();
+        if steps.is_none() {
+            if let Some(m) = navmesh::NavMesh::load(self, &p, &dir) {
+                let _ = self.navmesh.set(std::sync::Arc::new(m));
+                return MESH;
+            }
+            *steps = Some(navmesh::Steps::new(self, &p, None));
+            return 0.0;
+        }
+        let s = steps.as_mut().unwrap();
+        if !s.step(self, budget) {
+            return MESH * s.progress();
+        }
+        let m = steps.take().unwrap().finish().unwrap();
+        // (where it cannot be written, as in a browser, the next load builds it again)
+        let _ = m.store(self, &dir);
+        let _ = self.navmesh.set(std::sync::Arc::new(m));
+        MESH
     }
 
     /// The level's cover points ([`cover::CoverPoints`]) over [`World::navmesh`], from the cache next to the game's tree (built and

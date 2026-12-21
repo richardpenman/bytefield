@@ -283,6 +283,100 @@ pub(crate) fn place(o: &Obstacle, v: V3) -> V3 {
     [0, 1, 2].map(|c| o.rows[0][c] * p[0] + o.rows[1][c] * p[1] + o.rows[2][c] * p[2] + o.pos[c])
 }
 
+/// A spot on a polygon's open edge and the jump from it ([`NavMesh::jumps_among`]): the polygon and point it lands on, and
+/// the kind of link, or why there is none.
+type JumpSpot = ([f32; 3], Result<(u32, [f32; 3], LinkKind), &'static str>);
+
+/// [`NavMesh::build_in`] a piece at a time, on the calling thread: the same mesh, in steps of about the time asked
+/// ([`Steps::step`]). For a browser, which has one thread: built at once, the mesh stopped the page for the whole build
+/// (Omaha: 17 s in headless Chrome, a tile 15 ms or so), the loading screen frozen and the page unanswering.
+pub struct Steps {
+    params: Params,
+    area: Option<[f32; 4]>,
+    stage: Stage,
+}
+
+enum Stage {
+    /// the tiles built so far, in order
+    Tiles { solids: Vec<build::Solid>, plan: build::Plan, tiles: Vec<build::TileOut> },
+    /// the tiles joined, the ladders and drops found: the jumps off the polygons so far
+    Jumps { mesh: NavMesh, boxes: Vec<[f32; 4]>, found: Vec<Vec<JumpSpot>> },
+    Done(NavMesh),
+}
+
+/// Of the work, the share that is the tiles (Omaha in headless Chrome: 14.4 s of tiles, 2.3 s of jumps).
+const TILES_SHARE: f32 = 0.85;
+/// The polygons looked at for jumps between two looks at the clock.
+const JUMP_BATCH: usize = 32;
+
+impl Steps {
+    /// Placing the level's solids (the collision meshes): done here, at once.
+    pub fn new(world: &World, params: &Params, area: Option<[f32; 4]>) -> Steps {
+        let solids = build::place_solids(world, params);
+        let plan = build::plan(world, &solids, params);
+        Steps { params: *params, area, stage: Stage::Tiles { solids, plan, tiles: Vec::new() } }
+    }
+
+    /// Builds for about `budget` (at least one tile or batch of polygons). Whether the mesh is done.
+    pub fn step(&mut self, world: &World, budget: std::time::Duration) -> bool {
+        let t = crate::platform::Instant::now();
+        loop {
+            match &mut self.stage {
+                Stage::Done(_) => return true,
+                Stage::Tiles { solids, plan, tiles } => {
+                    if tiles.len() < plan.side * plan.side {
+                        tiles.push(build::tile(world, solids, plan, &self.params, tiles.len(), self.area));
+                    } else {
+                        let mut m = build::assemble(std::mem::take(tiles), plan.side, self.params, plan.ymin);
+                        m.ground = Some(Ground::of(world));
+                        self.stage = if self.params.links {
+                            m.ladders(world);
+                            m.drops(world);
+                            Stage::Jumps { boxes: m.boxes(), found: Vec::with_capacity(m.polys.len()), mesh: m }
+                        } else {
+                            Stage::Done(m)
+                        };
+                    }
+                }
+                Stage::Jumps { mesh, boxes, found } => {
+                    let n = mesh.polys.len();
+                    if found.len() < n {
+                        for p in found.len()..(found.len() + JUMP_BATCH).min(n) {
+                            found.push(mesh.jumps_among(world, p as u32, boxes, false));
+                        }
+                    } else {
+                        let mut m = std::mem::take(mesh);
+                        m.take_jumps(std::mem::take(found));
+                        m.sink_exits(world);
+                        self.stage = Stage::Done(m);
+                    }
+                }
+            }
+            if t.elapsed() >= budget {
+                return matches!(self.stage, Stage::Done(_));
+            }
+        }
+    }
+
+    /// How far the build is, 0 to 1.
+    pub fn progress(&self) -> f32 {
+        match &self.stage {
+            // (each with one step more: joining the tiles, taking the jumps, so 1 only once done)
+            Stage::Tiles { plan, tiles, .. } => TILES_SHARE * tiles.len() as f32 / (plan.side * plan.side + 1) as f32,
+            Stage::Jumps { mesh, found, .. } => TILES_SHARE + (1.0 - TILES_SHARE) * found.len() as f32 / (mesh.polys.len() + 1) as f32,
+            Stage::Done(_) => 1.0,
+        }
+    }
+
+    /// The mesh, once [`Steps::step`] has said it is done.
+    pub fn finish(self) -> Option<NavMesh> {
+        match self.stage {
+            Stage::Done(m) => Some(m),
+            _ => None,
+        }
+    }
+}
+
 /// Whether the cache was used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cached {
@@ -323,18 +417,29 @@ impl NavMesh {
     /// (and written there). The key is a hash of what goes in (the terrain, the collision meshes, the water, the
     /// materials), the parameters and [`GENERATOR`], so a changed mod or level does not read a stale mesh.
     pub fn load_or_build(world: &World, params: &Params, threads: usize, dir: &Path) -> (NavMesh, Cached) {
-        let path = Self::cache_path(world, params, dir);
-        if let Some(mut m) = std::fs::read(&path).ok().and_then(|b| bincode::deserialize::<NavMesh>(&b).ok()) {
-            m.ground = Some(Ground::of(world));
+        if let Some(m) = Self::load(world, params, dir) {
             return (m, Cached::Read);
         }
         let m = Self::build(world, params, threads);
-        let written = std::fs::create_dir_all(dir).and_then(|_| {
-            let tmp = path.with_extension("tmp");
-            std::fs::write(&tmp, bincode::serialize(&m).map_err(std::io::Error::other)?)?;
-            std::fs::rename(&tmp, &path)
-        });
+        let written = m.store(world, dir);
         (m, if written.is_ok() { Cached::Built } else { Cached::NotWritten })
+    }
+
+    /// The mesh from the cache in `dir` ([`NavMesh::load_or_build`]), if it holds one for this level, these parameters and
+    /// this generator.
+    pub fn load(world: &World, params: &Params, dir: &Path) -> Option<NavMesh> {
+        let mut m = std::fs::read(Self::cache_path(world, params, dir)).ok().and_then(|b| bincode::deserialize::<NavMesh>(&b).ok())?;
+        m.ground = Some(Ground::of(world));
+        Some(m)
+    }
+
+    /// Writes the mesh to the cache in `dir` ([`NavMesh::load_or_build`]).
+    pub fn store(&self, world: &World, dir: &Path) -> std::io::Result<()> {
+        let path = Self::cache_path(world, &self.params, dir);
+        std::fs::create_dir_all(dir)?;
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, bincode::serialize(self).map_err(std::io::Error::other)?)?;
+        std::fs::rename(&tmp, &path)
     }
 
     /// Where [`NavMesh::load_or_build`] keeps this level's mesh.
@@ -578,8 +683,6 @@ impl NavMesh {
     /// spot it jumps from and nothing in the way down onto the floor. One link per pair of polygons not already joined by a
     /// drop, from the first such spot along the edge.
     fn jumps(&mut self, world: &World) {
-        let mut seen: std::collections::BTreeSet<(u32, u32)> = self.links.iter().map(|l| (l.a, l.b)).collect();
-        let mut links = Vec::new();
         let boxes = self.boxes();
         // (on several threads, every JUMP_THREADS-th polygon each; taken in order after, so the same mesh with any number)
         let n = self.polys.len();
@@ -597,6 +700,13 @@ impl NavMesh {
         for (p, spots) in parts.into_iter().flatten() {
             found[p] = spots;
         }
+        self.take_jumps(found);
+    }
+
+    /// The links of [`NavMesh::jumps`] from what was found off each polygon, in the polygons' order.
+    fn take_jumps(&mut self, found: Vec<Vec<JumpSpot>>) {
+        let mut seen: std::collections::BTreeSet<(u32, u32)> = self.links.iter().map(|l| (l.a, l.b)).collect();
+        let mut links = Vec::new();
         for (p, spots) in found.into_iter().enumerate() {
             let p = p as u32;
             for (e, found) in spots {
@@ -739,7 +849,7 @@ impl NavMesh {
     }
 
     /// `walk`: also where it walks across, without a door's jambs ([`NavMesh::sink_exits`]).
-    fn jumps_among(&self, world: &World, p: u32, boxes: &[[f32; 4]], walk: bool) -> Vec<([f32; 3], Result<(u32, [f32; 3], LinkKind), &'static str>)> {
+    fn jumps_among(&self, world: &World, p: u32, boxes: &[[f32; 4]], walk: bool) -> Vec<JumpSpot> {
         let climb = self.params.climb + self.params.ch;
         let mut out = Vec::new();
         let q = self.polys[p as usize];

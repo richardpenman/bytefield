@@ -166,9 +166,16 @@ pub(crate) fn height_range(world: &World, solids: &[Solid], p: &Params) -> (f32,
     ((((ymin - 1.0) / p.ch).floor()) * p.ch, ymax + p.height + 1.0)
 }
 
-/// All the tiles (or those that touch `area`, x0, z0, x1, z1: the others are left empty), built on `threads` threads; the
-/// result does not depend on the order they finish in.
-pub(crate) fn build(world: &World, solids: &[Solid], p: &Params, threads: usize, area: Option<[f32; 4]>) -> NavMesh {
+/// What each tile is built from: the tiles per side, the height range and the solids by tile (with its border).
+pub(crate) struct Plan {
+    pub side: usize,
+    tile_m: f32,
+    pub ymin: f32,
+    ymax: f32,
+    bins: Vec<Vec<u32>>,
+}
+
+pub(crate) fn plan(world: &World, solids: &[Solid], p: &Params) -> Plan {
     let ws = world.level.terrain.world_size as f32;
     let tile_m = p.tile as f32 * p.cs;
     let side = (ws / tile_m).ceil() as usize;
@@ -185,6 +192,29 @@ pub(crate) fn build(world: &World, solids: &[Solid], p: &Params, threads: usize,
             }
         }
     }
+    Plan { side, tile_m, ymin, ymax, bins }
+}
+
+/// Tile `i` (number tz · side + tx), or an empty one if it does not touch `area` (x0, z0, x1, z1).
+pub(crate) fn tile(world: &World, solids: &[Solid], plan: &Plan, p: &Params, i: usize, area: Option<[f32; 4]>) -> TileOut {
+    let (tx, tz) = (i % plan.side, i / plan.side);
+    let tile_m = plan.tile_m;
+    let skip = area.is_some_and(|a| {
+        let (x0, z0) = (tx as f32 * tile_m, tz as f32 * tile_m);
+        x0 > a[2] || z0 > a[3] || x0 + tile_m < a[0] || z0 + tile_m < a[1]
+    });
+    if skip {
+        TileOut { verts: Vec::new(), polys: Vec::new(), detail: Vec::new(), stats: TileStats::default() }
+    } else {
+        build_tile(world, solids, &plan.bins[i], p, tx, tz, plan.ymin, plan.ymax)
+    }
+}
+
+/// All the tiles (or those that touch `area`, x0, z0, x1, z1: the others are left empty), built on `threads` threads; the
+/// result does not depend on the order they finish in.
+pub(crate) fn build(world: &World, solids: &[Solid], p: &Params, threads: usize, area: Option<[f32; 4]>) -> NavMesh {
+    let plan = plan(world, solids, p);
+    let side = plan.side;
     let next = AtomicUsize::new(0);
     let results = std::sync::Mutex::new(Vec::new());
     crate::platform::scope(|sc| {
@@ -195,16 +225,7 @@ pub(crate) fn build(world: &World, solids: &[Solid], p: &Params, threads: usize,
                     if i >= side * side {
                         break;
                     }
-                    let (tx, tz) = (i % side, i / side);
-                    let skip = area.is_some_and(|a| {
-                        let (x0, z0) = (tx as f32 * tile_m, tz as f32 * tile_m);
-                        x0 > a[2] || z0 > a[3] || x0 + tile_m < a[0] || z0 + tile_m < a[1]
-                    });
-                    let t = if skip {
-                        TileOut { verts: Vec::new(), polys: Vec::new(), detail: Vec::new(), stats: TileStats::default() }
-                    } else {
-                        build_tile(world, solids, &bins[i], p, tx, tz, ymin, ymax)
-                    };
+                    let t = tile(world, solids, &plan, p, i, area);
                     results.lock().unwrap().push((i, t));
                 }
             });
@@ -212,11 +233,11 @@ pub(crate) fn build(world: &World, solids: &[Solid], p: &Params, threads: usize,
     });
     let mut tiles: Vec<(usize, TileOut)> = results.into_inner().unwrap();
     tiles.sort_by_key(|t| t.0);
-    assemble(tiles.into_iter().map(|t| t.1).collect(), side, *p, ymin)
+    assemble(tiles.into_iter().map(|t| t.1).collect(), side, *p, plan.ymin)
 }
 
 /// The tiles in one mesh: global vertices and polygons, in tile order.
-fn assemble(tiles: Vec<TileOut>, side: usize, params: Params, ymin: f32) -> NavMesh {
+pub(crate) fn assemble(tiles: Vec<TileOut>, side: usize, params: Params, ymin: f32) -> NavMesh {
     let mut m = NavMesh { params, side: side as u32, ymin, ..Default::default() };
     for (ti, t) in tiles.into_iter().enumerate() {
         let vbase = m.verts.len() as u32;
