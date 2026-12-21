@@ -22,6 +22,32 @@ fn the_mesh_does_not_depend_on_the_threads() {
     assert!(one == four, "the meshes differ");
 }
 
+#[test]
+fn the_mesh_built_in_steps_is_the_same() {
+    if bytefield_testdata::base().is_none() {
+        return;
+    }
+    let w = bytefield_sim::World::load(&bytefield_testdata::base().unwrap(), "bf1942", "Wake", "conquest").unwrap();
+    let p = Params::infantry(&w);
+    let area = Some([1000.0, 600.0, 1250.0, 850.0]);
+    let mut whole = NavMesh::build_in(&w, &p, 1, area);
+    // (steps of no time: one tile or batch of polygons each, the most steps; the share done only goes up)
+    let mut steps = bytefield_sim::navmesh::Steps::new(&w, &p, area);
+    let (mut n, mut last) = (0, 0.0);
+    while !steps.step(&w, std::time::Duration::ZERO) {
+        assert!(steps.progress() >= last && steps.progress() < 1.0);
+        last = steps.progress();
+        n += 1;
+    }
+    assert!(n > 100, "{n} steps");
+    let mut stepped = steps.finish().unwrap();
+    assert!(!stepped.links.is_empty());
+    assert_eq!(whole.fingerprint(), stepped.fingerprint());
+    whole.stats = Vec::new();
+    stepped.stats = Vec::new();
+    assert!(whole == stepped, "the meshes differ");
+}
+
 /// A ramp rising towards −z (the mirror of [`Obstacle::synthetic_ramp`]).
 fn ramp_down(lo: [f32; 3], hi: [f32; 3]) -> Obstacle {
     let r = Obstacle::synthetic_ramp("ramp", lo, hi);
