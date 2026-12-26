@@ -127,8 +127,9 @@ fn command_line() -> Vec<String> {
     std::env::args().skip(1).collect()
 }
 
-/// In a browser, the files the page fetched (`bytefieldFiles`, a Map of path to Uint8Array)
-/// into the memory that stands for a disk (`bytefield_vfs::fs`), and out of the page's.
+/// In a browser, the page's files (`bytefieldFiles`, a Map of path to Uint8Array) into the memory that stands for a disk
+/// (`bytefield_vfs::fs`), and out of the page's. One given by its size only (a number) stays in the player's folder, and its
+/// parts are asked of the page as they are needed (`bytefieldRead(path, from, length)`).
 #[cfg(target_arch = "wasm32")]
 fn take_page_files() {
     let global = js_sys::global();
@@ -137,12 +138,27 @@ fn take_page_files() {
     let mut n = 0;
     files.for_each(&mut |bytes, path| {
         if let Some(path) = path.as_string() {
-            bytefield_vfs::fs::add(&path, js_sys::Uint8Array::new(&bytes).to_vec());
+            match bytes.as_f64() {
+                Some(size) => bytefield_vfs::fs::add_paged(&path, size as u64, |path, at, len| {
+                    let read = js_sys::Reflect::get(&js_sys::global(), &"bytefieldRead".into()).ok()?;
+                    let read = wasm_bindgen::JsCast::dyn_ref::<js_sys::Function>(&read)?;
+                    let got = read.call3(&wasm_bindgen::JsValue::NULL, &path.into(), &(at as f64).into(), &(len as f64).into()).ok()?;
+                    wasm_bindgen::JsCast::dyn_ref::<js_sys::Uint8Array>(&got).map(|b| b.to_vec())
+                }),
+                None => bytefield_vfs::fs::add(&path, js_sys::Uint8Array::new(&bytes).to_vec()),
+            }
             n += 1;
         }
     });
     files.clear();
     info!("{n} files from the page");
+    // what the game writes for the next visit (settings, keys, the levels' caches) goes to the page (`bytefieldKeep`)
+    bytefield_vfs::fs::on_write(|path, bytes| {
+        let Ok(keep) = js_sys::Reflect::get(&js_sys::global(), &"bytefieldKeep".into()) else { return };
+        if let Some(keep) = wasm_bindgen::JsCast::dyn_ref::<js_sys::Function>(&keep) {
+            let _ = keep.call2(&wasm_bindgen::JsValue::NULL, &path.into(), &js_sys::Uint8Array::from(bytes));
+        }
+    });
 }
 
 fn parse_args() -> Result<Args, String> {

@@ -139,7 +139,7 @@ impl Settings {
     /// The files' (defaults if there are none). `content.cfg` wins over the old `hd` keys; with
     /// no `content.cfg`, those keys are its start.
     pub fn load() -> Settings {
-        let mut s = path().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| Settings::parse(&t)).unwrap_or_default();
+        let mut s = path().and_then(|p| bytefield_vfs::fs::read(p).ok()).and_then(|b| String::from_utf8(b).ok()).map(|t| Settings::parse(&t)).unwrap_or_default();
         if let Some(c) = bytefield_content::Config::load() {
             s.content = c;
         }
@@ -162,10 +162,7 @@ impl Settings {
             return;
         }
         let Some(p) = path() else { return };
-        if let Some(d) = p.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
-        if let Err(e) = std::fs::write(&p, self.write()) {
+        if let Err(e) = bytefield_vfs::fs::write(&p, self.write().into()) {
             warn!("{}: {e}", p.display());
         }
         if (self.content != Default::default() || bytefield_content::config::path().is_some_and(|p| p.exists()))
@@ -226,6 +223,10 @@ pub static READ_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 pub fn path() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("BYTEFIELD_CONFIG") {
         return Some(PathBuf::from(p));
+    }
+    // (in a browser, where the page keeps it: web/keep.js)
+    if cfg!(target_arch = "wasm32") {
+        return Some(PathBuf::from("/config/settings.cfg"));
     }
     Some(bytefield_content::config::config_dir()?.join("settings.cfg"))
 }
