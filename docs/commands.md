@@ -76,7 +76,7 @@ BYTEFIELD_SCORE_LIMIT=3 scripts/bytefield data/game bf1942 El_Alamein --mode ctf
 scripts/bytefield data/game bf1942 El_Alamein --third-person --sens 1.5 --invert-y   # --sens multiplies the map's sensitivity; --invert-y also inverts it, for that game only
 scripts/bytefield data/game bf1942 El_Alamein --kit 2 --size 1920x1080   # --size or --windowed: in a window this time (full screen by default; OPTIONS > FULL SCREEN)
 scripts/bytefield data/game bf1942 El_Alamein --hd
-scripts/bytefield data/game --no-intro             # the menu without the opening videos (EA, Dice, Intro…; they need ffmpeg)
+scripts/bytefield data/game --no-intro             # the menu without the opening videos (EA, Dice, Intro…)
 scripts/bytefield data/game --menu create          # opens the menu already in CREATE GAME
 scripts/bytefield data/game --menu create,start    # and starts with the last choice
 ```

@@ -18,9 +18,11 @@
 //! and how the steps are timed (`setWalkFrequency` as the seconds between two).
 
 use std::collections::HashMap;
+use std::io::Cursor;
 use std::sync::{Arc, Mutex};
 
 use bevy::prelude::*;
+use bytefield_bink::{Audio, Bink};
 use bytefield_formats::ssc::{Sample, SoundScript};
 
 use crate::play::Game;
@@ -83,8 +85,6 @@ struct Voice {
     /// a loop asked to stop at the end of its round (`stop FinishSample`)
     finishing: bool,
     done: bool,
-    /// a Bink movie's or the music's sound, which the master volume scales on its own curve
-    music: bool,
 }
 
 /// The master volume (the options', the original's `game.setMasterVolume` / 100; 0.75 in its profiles), as f32 bits.
@@ -102,27 +102,96 @@ pub fn set_volume(v: f32) {
     VOLUME.store(v.clamp(0.0, 1.0).to_bits(), std::sync::atomic::Ordering::Relaxed);
 }
 
+/// A movie's sound or the music, from its `.bik`, decoded as it is played (a song whole is some 100 MB; its file, under 10).
+pub struct Song {
+    file: Bink<Cursor<Vec<u8>>>,
+    audio: Audio,
+    looped: bool,
+    /// the next packet to decode, and whether this round of the song had any sound
+    packet: usize,
+    heard: bool,
+    /// decoded and not yet played (interleaved), and where in it, in frames
+    ahead: Vec<f32>,
+    pos: f64,
+}
+
+impl Song {
+    /// `None`: it does not open, or has no sound.
+    pub fn open(path: &std::path::Path, looped: bool) -> Option<Song> {
+        let file = bytefield_vfs::fs::read(path).and_then(|b| Bink::open(Cursor::new(b))).inspect_err(|e| warn!("{}: {e}", path.display())).ok()?;
+        let audio = Audio::new(file.header.tracks.first()?);
+        Some(Song { file, audio, looped, packet: 0, heard: false, ahead: Vec::new(), pos: 0.0 })
+    }
+
+    /// Decodes until `frames` are ahead; fewer when the song ends (or its file breaks).
+    fn fill(&mut self, frames: usize) {
+        let ch = self.file.header.tracks[0].channels as usize;
+        let gone = (self.pos as usize).min(self.ahead.len() / ch);
+        self.ahead.drain(..gone * ch);
+        self.pos -= gone as f64;
+        while self.ahead.len() < frames * ch {
+            if self.packet == self.file.frames() {
+                if !self.looped || !self.heard {
+                    return;
+                }
+                (self.packet, self.heard) = (0, false);
+                self.audio = Audio::new(&self.file.header.tracks[0]);
+            }
+            let had = self.ahead.len();
+            let done = self.file.packet(self.packet).and_then(|p| self.audio.decode(p.sound(0), &mut self.ahead));
+            self.packet += 1;
+            self.heard |= self.ahead.len() > had;
+            if let Err(e) = done {
+                warn!("music: {e}");
+                (self.packet, self.looped) = (self.file.frames(), false);
+            }
+        }
+    }
+
+    /// Adds it into `out` (interleaved stereo at `rate`); `false` when it is over.
+    fn mix(&mut self, out: &mut [f32], rate: u32, gain: f32) -> bool {
+        let t = self.file.header.tracks[0];
+        let ch = t.channels as usize;
+        let step = t.rate as f64 / rate as f64;
+        self.fill((self.pos + step * (out.len() / 2) as f64) as usize + 2);
+        let n = self.ahead.len() / ch;
+        for frame in out.chunks_exact_mut(2) {
+            let i = self.pos as usize;
+            if i >= n {
+                return false;
+            }
+            let (f, j) = ((self.pos - i as f64) as f32, (i + 1).min(n - 1));
+            for (k, o) in frame.iter_mut().enumerate() {
+                let c = k.min(ch - 1);
+                let (a, b) = (self.ahead[i * ch + c], self.ahead[j * ch + c]);
+                *o += (a + (b - a) * f) * gain;
+            }
+            self.pos += step;
+        }
+        true
+    }
+}
+
 /// Sums the voices; shared between the game thread and the device's.
 #[derive(Default)]
 pub struct Mixer {
     voices: HashMap<u64, Voice>,
+    songs: HashMap<u64, Song>,
     next: u64,
 }
 
 impl Mixer {
     pub fn play(&mut self, pcm: Arc<Pcm>, looped: bool, gain: [f32; 2], pitch: f32) -> u64 {
         self.next += 1;
-        self.voices.insert(self.next, Voice { pcm, pos: 0.0, pitch, gain, looped, finishing: false, done: false, music: false });
+        self.voices.insert(self.next, Voice { pcm, pos: 0.0, pitch, gain, looped, finishing: false, done: false });
         self.next
     }
 
     /// A movie's sound or the music: flat, on the master volume's music curve ([`master_gains`]).
-    pub fn play_music(&mut self, pcm: Arc<Pcm>, looped: bool) -> u64 {
-        let id = self.play(pcm, looped, [1.0; 2], 1.0);
-        if let Some(v) = self.voices.get_mut(&id) {
-            v.music = true;
-        }
-        id
+    pub fn play_music(&mut self, song: Song) -> u64 {
+        self.next += 1;
+        self.songs.insert(self.next, song);
+        self.next
     }
 
     pub fn set(&mut self, id: u64, gain: [f32; 2], pitch: f32) {
@@ -134,6 +203,7 @@ impl Mixer {
 
     /// `immediate`, or at the end of the loop's round.
     pub fn stop(&mut self, id: u64, immediate: bool) {
+        self.songs.remove(&id);
         if let Some(v) = self.voices.get_mut(&id) {
             if immediate {
                 v.done = true;
@@ -145,18 +215,19 @@ impl Mixer {
 
     pub fn clear(&mut self) {
         self.voices.clear();
+        self.songs.clear();
     }
 
     pub fn playing(&self, id: u64) -> bool {
-        self.voices.get(&id).is_some_and(|v| !v.done)
+        self.songs.contains_key(&id) || self.voices.get(&id).is_some_and(|v| !v.done)
     }
 
     /// Adds every voice into `out` (interleaved stereo at `rate`), dropping the finished.
     pub fn mix(&mut self, out: &mut [f32], rate: u32) {
         out.fill(0.0);
         let (effects, music) = master_gains(f32::from_bits(VOLUME.load(std::sync::atomic::Ordering::Relaxed)));
+        self.songs.retain(|_, s| s.mix(out, rate, music));
         for v in self.voices.values_mut() {
-            let master = if v.music { music } else { effects };
             let n = v.pcm.frames();
             if n == 0 {
                 v.done = true;
@@ -186,7 +257,7 @@ impl Mixer {
                     let c = if ch == 1 { 0 } else { k.min(ch - 1) };
                     let a = v.pcm.data[i * ch + c];
                     let b = v.pcm.data[j * ch + c];
-                    *o += (a + (b - a) * f) * v.gain[k] * master;
+                    *o += (a + (b - a) * f) * v.gain[k] * effects;
                 }
                 v.pos += step;
                 if v.pos >= n as f64 {

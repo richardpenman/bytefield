@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 # the Bevy client is built on request (`cargo build -p bytefield-client`): the core and its tests
 # never wait for it
-default-members = ["crates/vfs", "crates/con-lang", "crates/content", "crates/formats", "crates/world", "crates/extract", "crates/sim", "crates/server"]
+default-members = ["crates/vfs", "crates/bink", "crates/con-lang", "crates/content", "crates/formats", "crates/world", "crates/extract", "crates/sim", "crates/server"]
 
 [workspace.package]
 edition = "2024"

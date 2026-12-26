@@ -11,6 +11,7 @@ Rights holders: **revival-forge@proton.me**; we answer within days.
 |---|---|---|---|
 | PKWARE DCL "implode" decoder | zlib's `contrib/blast/blast.c`, Mark Adler | zlib | `crates/extract/src/blast.rs` |
 | LZO1X decompressor | minilzo (`lzo1x_d.ch`), Markus F.X.J. Oberhumer | GPL-2.0-or-later | `crates/vfs/src/lzo.rs` |
+| Bink video and sound decoders | FFmpeg n7.1 (`libavformat/bink.c`, `libavcodec/bink.c`, `binkdsp.c`, `binkdata.h`, `binkaudio.c`), Konstantin Shishkov, Peter Ross, Daniel Verkamp | LGPL-2.1-or-later | `crates/bink` |
 | `.tm` (tree mesh) reader | OpenField42, `tree_mesh.cpp` | GPL-3 | `crates/formats/src/tm.rs` |
 
 ### zlib notice (blast.c)

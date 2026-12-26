@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 bytefield-vfs = { path = "../vfs" }
+bytefield-bink = { path = "../bink" }
 bytefield-con = { path = "../con-lang" }
 bytefield-content = { path = "../content" }
 bytefield-formats = { path = "../formats" }

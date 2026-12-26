@@ -2,53 +2,19 @@
 //! `renderer.playBink <file> <seconds>`, EA, Dice, Intro and Legal, each skippable once that long
 //! has gone) and the menu's music (`Game.setMenuMusicFilename` of the mod's `init.con`).
 //!
-//! Bink is decoded by `ffmpeg` (it has Bink video and audio decoders), when it is installed:
-//! without it there are no movies nor music. The sound is converted once to a wav under
-//! `data/out/cache/bink/` and played by the mixer; the picture is read from ffmpeg's output as
-//! it plays (RGBA frames into a texture).
+//! Bink is decoded by `bytefield_bink`, each frame when its time comes and the sound by the mixer as it plays (`sound::Song`).
 
 use std::collections::VecDeque;
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::Mutex;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
-use crate::sound::{Pcm, Sounds};
+use bytefield_bink::{Bink, Video};
 
-/// Where the converted sound is kept.
-fn cache() -> std::path::PathBuf {
-    bytefield_content::first_run::out_dir("cache/bink")
-}
-
-/// `ffmpeg` or `ffprobe`: from the PATH, or on macOS from Homebrew's folders when it is not there (an app started from the
-/// Finder gets a PATH without them).
-fn tool(name: &str) -> Command {
-    Command::new(tool_path(name, std::env::var_os("PATH").as_deref(), cfg!(target_os = "macos")))
-}
-
-fn tool_path(name: &str, path: Option<&std::ffi::OsStr>, homebrew: bool) -> std::path::PathBuf {
-    let on_path = path.is_some_and(|p| std::env::split_paths(p).any(|d| d.join(name).is_file()));
-    if homebrew && !on_path {
-        for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
-            let p = std::path::Path::new(dir).join(name);
-            if p.is_file() {
-                return p;
-            }
-        }
-    }
-    name.into()
-}
-
-/// `ffmpeg` and `ffprobe` answer.
-fn have_ffmpeg() -> bool {
-    static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *OK.get_or_init(|| ["ffmpeg", "ffprobe"].iter().all(|c| tool(c).arg("-version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())))
-}
+use crate::sound::{Song, Sounds};
 
 /// `rel` (as the game's files name it, any case) in the mod's folder, then bf1942's (the mod
 /// paths), then the game's (the start's movies are there).
@@ -83,67 +49,62 @@ fn find_nocase(root: &Path, rel: &str) -> Option<PathBuf> {
     (!bytefield_vfs::fs::is_dir(&at)).then_some(at)
 }
 
-/// The movie's sound, converted once (None: it has none, or no ffmpeg).
-pub fn sound(path: &Path) -> Option<Arc<Pcm>> {
-    if !have_ffmpeg() {
-        return None;
-    }
-    let name: String = path.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
-    let wav = cache().join(format!("{name}.wav"));
-    if !wav.is_file() {
-        std::fs::create_dir_all(cache()).ok()?;
-        let tmp = wav.with_extension("part");
-        let ok = tool("ffmpeg").args(["-v", "error", "-y", "-i"]).arg(path).args(["-vn", "-ac", "2", "-f", "wav"]).arg(&tmp).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
-        if !ok {
-            let _ = std::fs::remove_file(&tmp);
-            return None;
-        }
-        std::fs::rename(&tmp, &wav).ok()?;
-    }
-    crate::sound::parse_wav(&std::fs::read(&wav).ok()?).filter(|p| !p.data.is_empty()).map(Arc::new)
+/// A movie's picture: its file, and the frame of now, decoded when its time comes by the clock (a slow window skips showing
+/// some, it does not slow the movie).
+struct Picture {
+    file: Bink<bytefield_vfs::fs::File>,
+    video: Video,
+    looping: bool,
+    /// when frame 0 of this round was due, and the next frame to decode
+    started: Option<f64>,
+    next: usize,
+    over: bool,
 }
 
-/// A movie's picture as ffmpeg decodes it: its size and the frame of now, which a thread reads
-/// at the movie's rate by the clock (so a slow window drops frames, it does not slow the movie).
-struct Picture {
-    child: Child,
-    /// the latest frame not yet shown, and whether the frames are over
-    latest: Arc<Mutex<(Option<Vec<u8>>, bool)>>,
-    size: (u32, u32),
-}
+/// How far behind the clock a movie catches up, in seconds: past it (the window was held, a browser's page was hidden)
+/// it goes on from where it was.
+const CATCH_UP: f64 = 1.0;
 
 impl Picture {
-    /// `looping`: over and over (ffmpeg's `-stream_loop -1`), never ending.
+    /// `looping`: over and over, never ending. `None`: it does not open.
     fn open(path: &Path, looping: bool) -> Option<Picture> {
-        let (w, h, fps) = probe(path)?;
-        let looped: &[&str] = if looping { &["-stream_loop", "-1"] } else { &[] };
-        let mut child = tool("ffmpeg").args(["-v", "error"]).args(looped).arg("-i").arg(path).args(["-an", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
-        let mut out = child.stdout.take()?;
-        let latest = Arc::new(Mutex::new((None, false)));
-        let slot = latest.clone();
-        let n = (w * h * 4) as usize;
-        std::thread::spawn(move || {
-            let start = Instant::now();
-            for i in 0u32.. {
-                let mut f = vec![0u8; n];
-                if out.read_exact(&mut f).is_err() {
+        let file = bytefield_vfs::fs::open(path).and_then(Bink::open).inspect_err(|e| warn!("{}: {e}", path.display())).ok()?;
+        let video = Video::new(&file.header);
+        Some(Picture { file, video, looping, started: None, next: 0, over: false })
+    }
+
+    fn size(&self) -> (u32, u32) {
+        (self.file.header.width, self.file.header.height)
+    }
+
+    /// The picture for `now` (seconds of any clock), if it is another than the last one given.
+    fn frame(&mut self, now: f64) -> Option<Vec<u8>> {
+        let (n, fps) = (self.file.frames(), self.file.header.fps());
+        let started = self.started.get_or_insert(now);
+        *started = started.max(now - self.next as f64 / fps - CATCH_UP);
+        let mut new = false;
+        while !self.over && now >= *started + self.next as f64 / fps {
+            if self.next == n {
+                if !self.looping || n == 0 {
+                    self.over = true;
                     break;
                 }
-                if let Some(wait) = Duration::from_secs_f64(i as f64 / fps).checked_sub(start.elapsed()) {
-                    std::thread::sleep(wait);
-                }
-                slot.lock().unwrap().0 = Some(f);
+                *started += n as f64 / fps;
+                self.next = 0;
             }
-            slot.lock().unwrap().1 = true;
-        });
-        Some(Picture { child, latest, size: (w, h) })
-    }
-}
-
-impl Drop for Picture {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+            let decoded = self.file.packet(self.next).and_then(|p| self.video.decode(p.picture()));
+            if let Err(e) = decoded {
+                // (a broken frame: the last one stays)
+                debug!("movie: frame {}: {e}", self.next);
+            }
+            self.next += 1;
+            new = true;
+        }
+        new.then(|| {
+            let mut f = Vec::new();
+            self.video.rgba(&mut f);
+            f
+        })
     }
 }
 
@@ -153,12 +114,9 @@ struct Showing {
     image: Handle<Image>,
     root: Entity,
     voice: Option<u64>,
-    /// its length (the sound's when the picture has none: the end of its frames otherwise)
-    length: Option<f32>,
     skip_after: f32,
     started: f32,
     shown: u64,
-    ended: bool,
 }
 
 /// The movies still to play, in order, and the one playing.
@@ -203,7 +161,8 @@ pub struct MenuMusic {
     pub file: Option<PathBuf>,
     /// whose it is (another mod activated in the menu brings its own)
     mod_name: String,
-    pcm: Option<Option<Arc<Pcm>>>,
+    /// it does not open, or broke off
+    broken: bool,
     voice: Option<u64>,
 }
 
@@ -262,12 +221,19 @@ pub fn texture(name: &str, images: &mut Assets<Image>) -> Option<Handle<Image>> 
     if let Some(l) = all.iter().find(|l| l.path == path) {
         return Some(l.image.clone());
     }
-    let (w, h, fps) = probe(&path)?;
-    let k = (TEXTURE_SIDE as f64 / w.max(h) as f64).min(1.0);
-    let (w, h) = (((w as f64 * k) as u32).max(1), ((h as f64 * k) as u32).max(1));
-    let out = tool("ffmpeg").args(["-v", "error", "-i"]).arg(&path).args(["-an", "-vf", &format!("scale={w}:{h}"), "-f", "rawvideo", "-pix_fmt", "rgba", "-"]).stderr(Stdio::null()).output().ok()?;
+    let mut file = bytefield_vfs::fs::open(&path).and_then(Bink::open).inspect_err(|e| warn!("{}: {e}", path.display())).ok()?;
+    let mut video = Video::new(&file.header);
+    let (from, fps) = ((file.header.width as usize, file.header.height as usize), file.header.fps());
+    let k = (TEXTURE_SIDE as f64 / from.0.max(from.1) as f64).min(1.0);
+    let (w, h) = (((from.0 as f64 * k) as u32).max(1), ((from.1 as f64 * k) as u32).max(1));
     let n = (w * h * 4) as usize;
-    let frames: Vec<Vec<u8>> = out.stdout.chunks_exact(n).take((TEXTURE_BYTES / n).max(1)).map(|f| f.to_vec()).collect();
+    let mut whole = Vec::new();
+    let mut frames: Vec<Vec<u8>> = Vec::new();
+    for i in 0..file.frames().min((TEXTURE_BYTES / n).max(1)) {
+        file.packet(i).and_then(|p| video.decode(p.picture())).inspect_err(|e| debug!("{}: frame {i}: {e}", path.display())).ok()?;
+        video.rgba(&mut whole);
+        frames.push(smaller(&whole, from, (w as usize, h as usize)));
+    }
     let mut image = Image::new(Extent3d { width: w, height: h, depth_or_array_layers: 1 }, TextureDimension::D2, frames.first()?.clone(), TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
     image.sampler = crate::assets::repeat_sampler();
     let image = images.add(image);
@@ -288,17 +254,29 @@ fn play_textures(mut images: ResMut<Assets<Image>>, time: Res<Time>) {
     }
 }
 
-/// A movie's picture: its width, height and frames a second.
-fn probe(path: &Path) -> Option<(u32, u32, f64)> {
-    if !have_ffmpeg() {
-        return None;
+/// An RGBA picture made smaller: each new pixel is the mean of those it covers.
+fn smaller(p: &[u8], (w, h): (usize, usize), (tw, th): (usize, usize)) -> Vec<u8> {
+    if (w, h) == (tw, th) {
+        return p.to_vec();
     }
-    let probe = tool("ffprobe").args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,r_frame_rate", "-of", "csv=p=0"]).arg(path).output().ok()?;
-    let line = String::from_utf8_lossy(&probe.stdout).trim().to_string();
-    let mut it = line.split(',');
-    let (w, h): (u32, u32) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?);
-    let fps = it.next().and_then(|r| r.split_once('/')).and_then(|(a, b)| Some(a.parse::<f64>().ok()? / b.parse::<f64>().ok()?)).filter(|f| *f > 0.0)?;
-    Some((w, h, fps))
+    let mut out = Vec::with_capacity(tw * th * 4);
+    for y in 0..th {
+        let ys = y * h / th..((y + 1) * h / th).max(y * h / th + 1);
+        for x in 0..tw {
+            let xs = x * w / tw..((x + 1) * w / tw).max(x * w / tw + 1);
+            let mut sum = [0u32; 4];
+            for l in ys.clone() {
+                for q in p[(l * w + xs.start) * 4..(l * w + xs.end) * 4].chunks_exact(4) {
+                    for (s, v) in sum.iter_mut().zip(q) {
+                        *s += *v as u32;
+                    }
+                }
+            }
+            let n = (ys.len() * xs.len()) as u32;
+            out.extend(sum.map(|s| ((s + n / 2) / n) as u8));
+        }
+    }
+    out
 }
 
 fn play(mut commands: Commands, mut movies: ResMut<Movies>, mut images: ResMut<Assets<Image>>, sounds: Option<Res<Sounds>>, time: Res<Time<Real>>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>) {
@@ -306,21 +284,17 @@ fn play(mut commands: Commands, mut movies: ResMut<Movies>, mut images: ResMut<A
     let skip = keys.any_just_pressed([KeyCode::Escape, KeyCode::Space, KeyCode::Enter]) || mouse.just_pressed(MouseButton::Left);
     if let Some(s) = movies.now.as_mut() {
         let t = now - s.started;
-        if let Some(p) = s.picture.as_ref() {
-            let (frame, over) = {
-                let mut l = p.latest.lock().unwrap();
-                (l.0.take(), l.1)
-            };
-            s.ended = over;
-            if let (Some(f), Some(mut img)) = (frame, images.get_mut(&s.image)) {
+        let mut over = true;
+        if let Some(p) = s.picture.as_mut() {
+            if let (Some(f), Some(mut img)) = (p.frame(now as f64), images.get_mut(&s.image)) {
                 img.data = Some(f);
                 s.shown += 1;
                 if s.shown == 1 {
                     debug!("movie: first frame at {t:.2} s");
                 }
             }
+            over = p.over;
         }
-        let over = s.ended || s.length.is_some_and(|l| t >= l) || (s.picture.is_none() && s.length.is_none());
         if over || (skip && t >= s.skip_after) {
             let s = movies.now.take().unwrap();
             debug!("movie over at {t:.1} s, {} frames", s.shown);
@@ -337,10 +311,8 @@ fn play(mut commands: Commands, mut movies: ResMut<Movies>, mut images: ResMut<A
         return;
     };
     let picture = Picture::open(&path, false);
-    let pcm = sound(&path);
-    let length = pcm.as_ref().filter(|_| picture.is_none()).map(|p| p.data.len() as f32 / p.channels.max(1) as f32 / p.rate as f32);
-    let voice = pcm.zip(sounds.as_ref()).map(|(p, snd)| snd.mixer.lock().unwrap().play_music(p, false));
-    let (w, h) = picture.as_ref().map_or((4, 4), |p| p.size);
+    let voice = Song::open(&path, false).zip(sounds.as_ref()).map(|(s, snd)| snd.mixer.lock().unwrap().play_music(s));
+    let (w, h) = picture.as_ref().map_or((4, 4), Picture::size);
     let image = images.add(Image::new_fill(Extent3d { width: w, height: h, depth_or_array_layers: 1 }, TextureDimension::D2, &[0, 0, 0, 255], TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default()));
     // the whole window black, the picture in it at its shape, over the menu
     let root = commands
@@ -348,7 +320,7 @@ fn play(mut commands: Commands, mut movies: ResMut<Movies>, mut images: ResMut<A
         .with_child((Node { height: Val::Vh(100.0), width: Val::Vh(100.0 * w as f32 / h as f32), max_width: Val::Vw(100.0), ..default() }, ImageNode::new(image.clone())))
         .id();
     info!("movie: {} ({}x{}, skippable after {skip_after} s)", path.display(), w, h);
-    movies.now = Some(Showing { picture, image, root, voice, length, skip_after, started: now, shown: 0, ended: false });
+    movies.now = Some(Showing { picture, image, root, voice, skip_after, started: now, shown: 0 });
 }
 
 /// The mod's music for a level loading (`Game.setLoadMusicFilename`), as [`MenuMusic`]'s. It goes on through the briefing until READY: level 3, nobody has heard the original.
@@ -356,7 +328,8 @@ fn play(mut commands: Commands, mut movies: ResMut<Movies>, mut images: ResMut<A
 pub struct LoadMusic {
     /// the mod it was looked for, and its file
     file: Option<(String, Option<PathBuf>)>,
-    pcm: Option<Option<Arc<Pcm>>>,
+    /// it does not open, or broke off
+    broken: bool,
     voice: Option<u64>,
 }
 
@@ -364,31 +337,40 @@ fn load_music(mut m: ResMut<LoadMusic>, menu: Option<Res<crate::menu::Menu>>, ch
     let Some(snd) = sounds else { return };
     let wanted = menu.as_ref().is_some_and(|m| m.is_loading()) || chosen.is_some() || (game.is_some() && briefing.up);
     let playing = m.voice.is_some_and(|v| snd.mixer.lock().unwrap().playing(v));
+    // (a loop that is over broke off: not again)
+    m.broken |= m.voice.is_some() && !playing;
     if wanted && !playing {
         // (the mod of the menu, of what was chosen or of the round; a join does not know it until it is on the server)
         let mod_name = chosen.map(|c| c.mod_name.clone()).filter(|n| !n.is_empty()).or_else(|| menu.as_ref().map(|m| m.mod_name().to_string())).or_else(|| round.as_ref().map(|r| r.mod_name.clone())).unwrap_or_default();
         let game_dir = menu.as_ref().map(|m| m.game().to_path_buf()).or_else(|| round.map(|r| r.game.clone()));
         if m.file.as_ref().is_none_or(|(n, _)| *n != mod_name) {
             let file = game_dir.and_then(|g| {
-                let text = std::fs::read_to_string(g.join("Mods").join(&mod_name).join("init.con")).ok()?;
+                let text = bytefield_vfs::fs::read(g.join("Mods").join(&mod_name).join("init.con")).ok()?;
+                let text = String::from_utf8_lossy(&text);
                 let f = text.lines().find_map(|l| {
                     let mut w = l.split_whitespace();
                     w.next()?.eq_ignore_ascii_case("Game.setLoadMusicFilename").then(|| w.next().map(|f| f.trim_matches('"').to_string()))?
                 })?;
                 music_file(&g, &mod_name, &f)
             });
-            (m.file, m.pcm) = (Some((mod_name, file)), None);
+            (m.file, m.broken) = (Some((mod_name, file)), false);
         }
-        if m.pcm.is_none() {
-            let pcm = m.file.as_ref().and_then(|(_, f)| f.as_deref()).and_then(sound);
-            m.pcm = Some(pcm);
-        }
-        if let Some(p) = m.pcm.clone().flatten() {
-            m.voice = Some(snd.mixer.lock().unwrap().play_music(p, true));
+        if !m.broken
+            && let Some(f) = m.file.as_ref().and_then(|(_, f)| f.clone())
+        {
+            m.voice = start(&f, &snd);
+            m.broken = m.voice.is_none();
         }
     } else if !wanted && let Some(v) = m.voice.take() {
         snd.mixer.lock().unwrap().stop(v, true);
     }
+}
+
+/// Sets a song going, over and over.
+fn start(file: &Path, sounds: &Sounds) -> Option<u64> {
+    let song = Song::open(file, true)?;
+    info!("music: {}", file.display());
+    Some(sounds.mixer.lock().unwrap().play_music(song))
 }
 
 /// The menu's music: on while the menu is up (not over a round, not loading) and no movie plays.
@@ -403,13 +385,14 @@ fn music(mut m: ResMut<MenuMusic>, menu: Option<Res<crate::menu::Menu>>, movies:
     }
     let wanted = menu.is_some_and(|m| !m.in_game && !m.is_loading()) && movies.is_none();
     let playing = m.voice.is_some_and(|v| snd.mixer.lock().unwrap().playing(v));
+    // (a loop that is over broke off: not again)
+    m.broken |= m.voice.is_some() && !playing;
     if wanted && !playing {
-        if m.pcm.is_none() {
-            let pcm = m.file.as_deref().and_then(sound);
-            m.pcm = Some(pcm);
-        }
-        if let Some(p) = m.pcm.clone().flatten() {
-            m.voice = Some(snd.mixer.lock().unwrap().play_music(p, true));
+        if !m.broken
+            && let Some(f) = m.file.clone()
+        {
+            m.voice = start(&f, &snd);
+            m.broken = m.voice.is_none();
         }
     } else if !wanted && let Some(v) = m.voice.take() {
         snd.mixer.lock().unwrap().stop(v, true);
@@ -418,7 +401,7 @@ fn music(mut m: ResMut<MenuMusic>, menu: Option<Res<crate::menu::Menu>>, movies:
 
 /// The menu's animated background (`Menu/Background`'s `BfBinkNode`, `Movies/background`: the static
 /// `Menu/Background.tga` set going, 320×180 at 25 frames a second, 75,7 s), looping while the menu is up and no movie
-/// plays; without ffmpeg or the file the menu keeps the picture. Level 2: when the original shows it (`PlayBink`, set
+/// plays; without the file the menu keeps the picture. Level 2: when the original shows it (`PlayBink`, set
 /// by the original) is not read; we show it whenever the menu is.
 #[derive(Resource, Default)]
 pub struct Backdrop {
@@ -444,7 +427,7 @@ impl Backdrop {
     }
 }
 
-fn backdrop(mut b: ResMut<Backdrop>, mut menu: Option<ResMut<crate::menu::Menu>>, movies: Option<Res<Movies>>, mut images: ResMut<Assets<Image>>) {
+fn backdrop(mut b: ResMut<Backdrop>, time: Res<Time<Real>>, mut menu: Option<ResMut<crate::menu::Menu>>, movies: Option<Res<Movies>>, mut images: ResMut<Assets<Image>>) {
     let wanted = menu.is_some() && movies.is_none();
     if !wanted {
         b.picture = None;
@@ -468,12 +451,12 @@ fn backdrop(mut b: ResMut<Backdrop>, mut menu: Option<ResMut<crate::menu::Menu>>
             }
             return;
         };
-        let (w, h) = p.size;
+        let (w, h) = p.size();
         b.image = Some(images.add(Image::new_fill(Extent3d { width: w, height: h, depth_or_array_layers: 1 }, TextureDimension::D2, &[0, 0, 0, 255], TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default())));
         b.picture = Some(p);
         m.redraw();
     }
-    let frame = b.picture.as_ref().and_then(|p| p.latest.lock().unwrap().0.take());
+    let frame = b.picture.as_mut().and_then(|p| p.frame(time.elapsed_secs_f64()));
     if let (Some(f), Some(h)) = (frame, b.image.clone())
         && let Some(mut img) = images.get_mut(&h)
     {
@@ -486,17 +469,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_tool_on_the_path_is_taken_from_it() {
-        let d = std::env::temp_dir().join(format!("bytefield-tool-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(d.join("ffprobe"), "").unwrap();
-        let path = std::env::join_paths([&d]).unwrap();
-        // found on the PATH: the bare name, as before, on every system
-        assert_eq!(tool_path("ffprobe", Some(&path), true), std::path::PathBuf::from("ffprobe"));
-        // not on it, and not looking in Homebrew's folders: the bare name too (the spawn then fails as before)
-        assert_eq!(tool_path("no-such-tool", Some(&path), false), std::path::PathBuf::from("no-such-tool"));
-        assert_eq!(tool_path("no-such-tool", None, false), std::path::PathBuf::from("no-such-tool"));
-        let _ = std::fs::remove_dir_all(&d);
+    fn a_picture_made_smaller_is_the_mean_of_its_parts() {
+        let p: Vec<u8> = [[0, 10, 20, 255], [100, 10, 20, 255], [40, 0, 0, 255], [60, 0, 0, 255]].concat();
+        assert_eq!(super::smaller(&p, (4, 1), (2, 1)), [50, 10, 20, 255, 50, 0, 0, 255]);
+        assert_eq!(super::smaller(&p, (4, 1), (4, 1)), p);
+    }
+
+    /// The menu's background by the clock: a frame once, the last of those due, and over and over.
+    #[test]
+    fn a_movie_goes_by_the_clock() {
+        let game = bytefield_testdata::require!(Base);
+        let Some(path) = super::background(&game, "bf1942") else { return };
+        let mut p = super::Picture::open(&path, true).unwrap();
+        let (fps, n) = (p.file.header.fps(), p.file.frames());
+        let first = p.frame(100.0).unwrap();
+        assert_eq!(first.len(), p.size().0 as usize * p.size().1 as usize * 4);
+        assert!(p.frame(100.0 + 0.5 / fps).is_none());
+        assert!(p.frame(100.0 + 3.5 / fps).is_some() && p.next == 4);
+        // held for long: it goes on, a second further, and not all it missed
+        assert!(p.frame(500.0).is_some() && (4 + fps as usize..6 + fps as usize).contains(&p.next));
+        // past the last frame: the first again
+        p.next = n;
+        p.started = Some(1000.0 - n as f64 / fps);
+        assert!(p.frame(1000.0).unwrap() == first && p.next == 1 && !p.over);
     }
 
     /// GC_Podrace's pod has a movie for a screen (`texture "Mods\GCMOD\Movies\PodRacerCockpit"`): a
@@ -504,7 +499,7 @@ mod tests {
     #[test]
     fn a_movie_is_a_texture() {
         let game = bytefield_testdata::game();
-        if !game.join("Mods/GCMOD/Movies").is_dir() || !super::have_ffmpeg() {
+        if !game.join("Mods/GCMOD/Movies").is_dir() {
             return;
         }
         super::set_game(&game, "GCMOD");
