@@ -121,8 +121,11 @@ const RELIEF_DEPTH: f32 = 0.15;
 const RELIEF_NEAR: f32 = 25.0;
 const RELIEF_FAR: f32 = 90.0;
 
-fn detail_height(uv: vec2<f32>) -> f32 {
-    return dot(textureSampleBias(detail_texture, detail_sampler, uv, view.mip_bias - 1.5).rgb, vec3(0.299, 0.587, 0.114));
+// (`dx`, `dy`: the detail's uv from this pixel to the next ones, taken outside any branch: WebGPU in a browser refuses a
+// shader that has them worked out, as `textureSampleBias` does, where not every pixel goes)
+fn detail_height(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> f32 {
+    let nearer = exp2(view.mip_bias - 1.5);
+    return dot(textureSampleGrad(detail_texture, detail_sampler, uv, dx * nearer, dy * nearer).rgb, vec3(0.299, 0.587, 0.114));
 }
 
 // How much of the sun the tiles' baked shadow leaves at p (Bevy's axes): 1 out of it or without a mask.
@@ -138,14 +141,14 @@ fn baked_light(p: vec3<f32>) -> f32 {
     return 1.0 - textureSampleLevel(baked_mask, baked_sampler, uv, 0.0).r;
 }
 
-fn relief(p: vec3<f32>, n: vec3<f32>, to_sun: vec3<f32>, a: vec3<f32>) -> vec3<f32> {
+fn relief(p: vec3<f32>, n: vec3<f32>, to_sun: vec3<f32>, a: vec3<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec3<f32> {
     let dims = vec2<f32>(textureDimensions(detail_texture));
     let uv = p.xz * detail_scale.x;
     let du = 1.0 / dims.x;
     let dv = 1.0 / dims.y;
     // (central differences over two texels, in metres: a texel is 1 / (scale · size))
-    let gx = (detail_height(uv + vec2(du, 0.0)) - detail_height(uv - vec2(du, 0.0))) * RELIEF_DEPTH * detail_scale.x * dims.x * 0.5;
-    let gz = (detail_height(uv + vec2(0.0, dv)) - detail_height(uv - vec2(0.0, dv))) * RELIEF_DEPTH * detail_scale.x * dims.y * 0.5;
+    let gx = (detail_height(uv + vec2(du, 0.0), dx, dy) - detail_height(uv - vec2(du, 0.0), dx, dy)) * RELIEF_DEPTH * detail_scale.x * dims.x * 0.5;
+    let gz = (detail_height(uv + vec2(0.0, dv), dx, dy) - detail_height(uv - vec2(0.0, dv), dx, dy)) * RELIEF_DEPTH * detail_scale.x * dims.y * 0.5;
     let bumped = normalize(n - vec3(gx, 0.0, gz));
     let flat_lit = a + (1.0 - a) * max(dot(n, to_sun), 0.0);
     let bumped_lit = a + (1.0 - a) * max(dot(bumped, to_sun), 0.0);
@@ -169,6 +172,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // The original's stage 1 carries MIPMAPLODBIAS -1.5: without it the sand near the camera comes out soft.
     // TODO: Bocage's grass, one patch grainier than the original (std dev 20.4 against 16.5), another equal: too much
     // bias on some detail textures?
+@if(!GRASS)
+    let detail_dx = dpdx(in.world_position.xz * detail_scale.x);
+@if(!GRASS)
+    let detail_dy = dpdy(in.world_position.xz * detail_scale.x);
 @if(!GRASS)
     let d = textureSampleBias(detail_texture, detail_sampler, in.world_position.xz * detail_scale.x, view.mip_bias - 1.5).rgb;
     // (the grass's blades (`grass.rs`): the detail's mean colour, its smallest mip, without its stones)
@@ -212,7 +219,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let near = 1.0 - smoothstep(RELIEF_NEAR, RELIEF_FAR, distance(in.world_position.xyz, view.world_position));
     if (clip.z > 0.0 && near > 0.0 && lights.n_directional_lights > 0u && s > 0.0) {
         let sun = lights.directional_lights[sun_index()];
-        lit = clamp(lit * mix(vec3(1.0), relief(in.world_position.xyz, normalize(in.world_normal), sun.direction_to_light, detail_scale.yzw), clip.z * near * s * baked_light(in.world_position.xyz)), vec3(0.0), vec3(1.0));
+        lit = clamp(lit * mix(vec3(1.0), relief(in.world_position.xyz, normalize(in.world_normal), sun.direction_to_light, detail_scale.yzw, detail_dx, detail_dy), clip.z * near * s * baked_light(in.world_position.xyz)), vec3(0.0), vec3(1.0));
     }
 }
     if (s < 1.0 || ao < 1.0) {
