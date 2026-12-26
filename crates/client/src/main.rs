@@ -6,7 +6,7 @@
 //!     bytefield <game_dir> <mod> <level> --fly [--at x,y,z] [--look x,y,z] [--screenshot out.png]
 //!     bytefield <game_dir> <mod> <level> --host [--port 14567] [--bots N] [play options]
 //!     bytefield <game_dir> --connect host[:port] [--team 1|2] [--kit N] [play options]
-//!     bytefield <game_dir> [<mod>] [--menu create[,start]] [--lang Spanish|en|fr|...]
+//!     bytefield <game_dir> [<mod>] [--menu create[,start]] [--lang English|es|fr|...]
 //!
 //! Controls: see `play` (WASD, mouse, E to get in and out, C camera). `--fly`: the old viewer,
 //! no simulation: right mouse button + mouse to look, WASD to move, Q/E down/up, Shift faster.
@@ -16,7 +16,7 @@
 //! third-person camera about the player to look at it (90: from its right).
 //!
 //! Without a level it opens the menu (`--menu create`: on the create-game page, `,start`:
-//! and starts, for checks). The texts are the lexicon's in `--lang` (or `BYTEFIELD_LANG`; else the saved one, at first the system's, else Spanish).
+//! and starts, for checks). The texts are the lexicon's in `--lang` (or `BYTEFIELD_LANG`; else the saved one, at first the system's, else English).
 //!
 //! On a server: `--host` runs one in this process (`bytefield-server`'s round, with the
 //! bots) and plays on it; `--connect` plays on another's (the level is the server's).

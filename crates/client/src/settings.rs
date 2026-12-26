@@ -43,8 +43,8 @@ impl Default for Settings {
             sens: 1.0,
             invert_y: false,
             volume: 0.75,
-            // (with no settings yet: the system's language, if it is one of the lexicon's; else Spanish)
-            lang: crate::lang::system_language_known().unwrap_or("Spanish").into(),
+            // (with no settings yet: the system's language, if it is one of the lexicon's; else English)
+            lang: crate::lang::system_language().into(),
             name: "Player".into(),
             last_mod: String::new(),
             last_level: String::new(),
@@ -244,12 +244,12 @@ static LANGUAGE: RwLock<String> = RwLock::new(String::new());
 /// The texts' language now (the lexicon's name).
 pub fn language() -> String {
     let l = LANGUAGE.read().map(|l| l.clone()).unwrap_or_default();
-    if l.is_empty() { "Spanish".into() } else { l }
+    if l.is_empty() { "English".into() } else { l }
 }
 
 pub fn set_language(l: &str) {
     if let Ok(mut w) = LANGUAGE.write() {
-        *w = language_name(l).unwrap_or("Spanish").to_string();
+        *w = language_name(l).unwrap_or("English").to_string();
     }
 }
 

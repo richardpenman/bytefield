@@ -1342,7 +1342,7 @@ fn buttons(
             match act {
                 Act::Volume(d) => s.volume = ((s.volume * 10.0).round() + d as f32).clamp(0.0, 10.0) / 10.0,
                 Act::Lang(d) => {
-                    let now = LANGUAGES.iter().position(|(_, l)| *l == crate::settings::language()).unwrap_or(3);
+                    let now = LANGUAGES.iter().position(|(_, l)| *l == crate::settings::language()).unwrap_or(0);
                     s.lang = LANGUAGES[(now as i32 + d).rem_euclid(LANGUAGES.len() as i32) as usize].1.into();
                 }
                 _ => {}
