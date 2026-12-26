@@ -517,10 +517,7 @@ impl Controls {
             return;
         }
         let Some(p) = path() else { return };
-        if let Some(d) = p.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
-        if let Err(e) = std::fs::write(&p, self.write()) {
+        if let Err(e) = bytefield_vfs::fs::write(&p, self.write().into()) {
             warn!("{}: {e}", p.display());
         }
     }
@@ -567,7 +564,7 @@ fn path() -> Option<PathBuf> {
 
 /// Whether the file has each map's mouse yet (before, one `sens` for all in `settings.cfg`).
 pub fn has_own_mouse() -> bool {
-    path().and_then(|p| std::fs::read_to_string(p).ok()).is_some_and(|t| t.contains(".mouse="))
+    path().and_then(|p| bytefield_vfs::fs::read(p).ok()).and_then(|b| String::from_utf8(b).ok()).is_some_and(|t| t.contains(".mouse="))
 }
 
 static CURRENT: RwLock<Option<Controls>> = RwLock::new(None);
@@ -577,7 +574,7 @@ pub fn current() -> Controls {
     if let Some(c) = CURRENT.read().ok().and_then(|c| c.clone()) {
         return c;
     }
-    let saved = path().and_then(|p| std::fs::read_to_string(p).ok());
+    let saved = path().and_then(|p| bytefield_vfs::fs::read(p).ok()).and_then(|b| String::from_utf8(b).ok());
     let c = saved.map(|t| Controls::parse(&t)).or_else(installed_profile).unwrap_or_default();
     set(c.clone());
     c

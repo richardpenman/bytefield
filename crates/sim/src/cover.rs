@@ -166,7 +166,7 @@ impl CoverPoints {
     pub fn load_or_build(world: &World, mesh: &NavMesh, threads: usize, dir: &Path) -> (CoverPoints, Cached) {
         let print = mesh.fingerprint();
         let path = Self::cache_path(world, print, dir);
-        if let Some(c) = std::fs::read(&path).ok().and_then(|b| bincode::deserialize::<CoverPoints>(&b).ok())
+        if let Some(c) = bytefield_vfs::fs::read(&path).ok().and_then(|b| bincode::deserialize::<CoverPoints>(&b).ok())
             && c.format == FORMAT
             && c.generator == GENERATOR
             && c.mesh == print
@@ -174,11 +174,7 @@ impl CoverPoints {
             return (c, Cached::Read);
         }
         let c = Self::build(world, mesh, threads);
-        let written = std::fs::create_dir_all(dir).and_then(|_| {
-            let tmp = path.with_extension("tmp");
-            std::fs::write(&tmp, bincode::serialize(&c).map_err(std::io::Error::other)?)?;
-            std::fs::rename(&tmp, &path)
-        });
+        let written = bincode::serialize(&c).map_err(std::io::Error::other).and_then(|b| bytefield_vfs::fs::write(&path, b));
         (c, if written.is_ok() { Cached::Built } else { Cached::NotWritten })
     }
 
