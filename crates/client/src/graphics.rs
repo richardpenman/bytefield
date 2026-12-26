@@ -75,6 +75,13 @@ pub const EFFECTS: &[Row] = &[Row::Bloom, Row::Look, Row::Vignette, Row::MotionB
 /// The browser build on WebGL2 (not the `webgpu` one): no compute shaders, and its GLSL cannot read a depth texture.
 pub const WEBGL2: bool = cfg!(all(target_arch = "wasm32", not(feature = "webgpu")));
 
+/// The settings without those that read the scene's depth in a shader or run a compute shader: on [`WEBGL2`] they would stop
+/// the game (settings kept from a visit on WebGPU, or a profile, may ask for them).
+pub fn without_depth(g: Graphics) -> Graphics {
+    let aa = if g.aa == Aa::Taa { Aa::Fxaa } else { g.aa };
+    Graphics { aa, motion_blur: 0.0, ssao: false, contact_shadows: false, soft_particles: false, water_fx: false, oit: false, decals: false, dof: false, ..g }
+}
+
 const SHARPEN: &[f32] = &[0.0, 0.2, 0.4, 0.6];
 const ANISO: &[f32] = &[1.0, 2.0, 4.0, 8.0, 16.0];
 const TEXTURES: &[f32] = &[512.0, 1024.0, 2048.0, 4096.0];
@@ -142,6 +149,14 @@ impl Row {
 
     pub fn all() -> impl Iterator<Item = Row> {
         VIDEO.iter().chain(EFFECTS).chain(GENERAL).copied()
+    }
+
+    /// Whether the menus show it: not, in a browser, what the page decides (its frames are the screen's, and so is its
+    /// size), nor on WebGL2 what cannot work there ([`without_depth`]).
+    pub fn shown(self) -> bool {
+        let page = matches!(self, Row::Vsync | Row::Fullscreen);
+        let depth = matches!(self, Row::MotionBlur | Row::Ssao | Row::ContactShadows | Row::SoftParticles | Row::WaterFx | Row::Oit | Row::Decals | Row::Dof);
+        !(page && cfg!(target_arch = "wasm32") || depth && WEBGL2)
     }
 
     /// The original's lexicon key, or ours (`lang.rs`).
@@ -265,7 +280,7 @@ impl Row {
                 c.overrides = Overrides::default();
                 return;
             }
-            Row::Aa => o.aa = Some(cycle_of(Aa::ALL, g.aa, d)),
+            Row::Aa => o.aa = Some(cycle_of(if WEBGL2 { &[Aa::Off, Aa::Msaa, Aa::Fxaa, Aa::Smaa] } else { Aa::ALL }, g.aa, d)),
             Row::Sharpen => o.sharpen = Some(cycle(SHARPEN, g.sharpen, d)),
             Row::Aniso => o.aniso = Some(cycle(ANISO, g.aniso as f32, d) as u16),
             Row::Textures => o.max_texture = Some(cycle(TEXTURES, g.max_texture as f32, d) as usize),

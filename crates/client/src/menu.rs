@@ -806,7 +806,10 @@ fn options_page(s: &mut ChildSpawnerCommands, m: &mut Menu, settings: &Settings,
     let mut rows = rows;
     // (ours, from the next round on: the graphics packs if any, one row each while they fit)
     // (a folder dropped on the window, or typed here and Enter, is added as `bytefield-content add` does: [`add_folder`])
-    rows.push((crate::lang::ours("ADD_FOLDER").unwrap_or("ADD FOLDER").to_string(), format!("{}_", tail(&m.folder, 16)), Act::AddFolder, Act::AddFolder));
+    // (not in a browser: the page has the one folder the player chose)
+    if cfg!(not(target_arch = "wasm32")) {
+        rows.push((crate::lang::ours("ADD_FOLDER").unwrap_or("ADD FOLDER").to_string(), format!("{}_", tail(&m.folder, 16)), Act::AddFolder, Act::AddFolder));
+    }
     let packs = &settings.content.packs;
     let yes_no = |on: bool| if on { t("CONFIRMATION_YES") } else { t("CONFIRMATION_NO") };
     if std::env::var_os("BYTEFIELD_HD").is_some() || packs.len() > MAX_PACK_ROWS {
@@ -818,7 +821,7 @@ fn options_page(s: &mut ChildSpawnerCommands, m: &mut Menu, settings: &Settings,
     }
     // (the view's distance, the field of view and the vsync: `graphics::GENERAL`)
     let tg = |k: &str| crate::lang::ours(k).map(String::from).unwrap_or_else(|| text(&m.lexicon, k)).trim().trim_end_matches(':').trim().to_string();
-    for &r in crate::graphics::GENERAL {
+    for &r in crate::graphics::GENERAL.iter().filter(|r| r.shown()) {
         rows.push((tg(r.label()), r.value(settings, &tg), Act::Gfx(r, -1), Act::Gfx(r, 1)));
     }
     let title = t("MENU_OPTIONS");
@@ -841,6 +844,7 @@ fn graphics_page(s: &mut ChildSpawnerCommands, m: &mut Menu, settings: &Settings
     let t = |k: &str| crate::lang::ours(k).map(String::from).unwrap_or_else(|| text(&m.lexicon, k)).trim().trim_end_matches(':').trim().to_string();
     let rows = page
         .iter()
+        .filter(|r| r.shown())
         .map(|&r| {
             let label = t(r.label()) + if r.next_round() { " *" } else { "" };
             (label, r.value(settings, &t), Act::Gfx(r, -1), Act::Gfx(r, 1))

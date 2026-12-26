@@ -68,7 +68,7 @@ Nothing else is needed: the window and the sound go through macOS's own framewor
 
 ## In a browser (experimental)
 
-The client also builds for the web (WebGL2), on any of the systems above:
+The client also builds for the web (WebGPU, or WebGL2 where the browser has no WebGPU), on any of the systems above:
 
 ```
 rustup target add wasm32-unknown-unknown
@@ -77,12 +77,13 @@ scripts/build-web            # into target/web
 ```
 
 `target/web` is a static site: serve it with any web server (for a try, `python3 -m http.server -d target/web`) and open
-it. The page asks for the player's Battlefield 1942 folder (the one with `Mods/bf1942`) and reads it in the browser:
-nothing is uploaded and no game data is served. It reads everything but the movies and the music, about 650 MB for the
-base game (870 with the sound), into memory, so a desktop browser is needed. `?pack=<folder>` instead plays a free pack
-served next to the page (its files listed in `<folder>/files.txt`), for tests.
+it. No header, no server program: GitHub Pages will do. The page asks for the player's Battlefield 1942 folder (the one
+with `Mods/bf1942`): its files are read in the browser, the archives a part at a time as the game asks for them, nothing
+is uploaded and no game data is served. The settings, the keys and the ground each level's bots walk on (made the first
+time a level is played) are kept in the browser's own storage. `?pack=<folder>` instead plays a free pack served next to
+the page (its files listed in `<folder>/files.txt`), for tests; `?gpu=webgl2` or `?gpu=webgpu` chooses the renderer.
 
-What is missing: the movies, saving settings between visits, and loading a level's archives only when it is played.
+What is missing: the movies and the music. On WebGL2, also the effects that read the scene's depth or need compute shaders.
 The fonts are DejaVu Sans and Sans Mono, copied from the system by the script, with their licence (a browser has no
 system fonts, and Bevy's own has no accents).
 

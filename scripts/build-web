@@ -14,18 +14,26 @@ wb="${WASM_BINDGEN:-wasm-bindgen}"
 want=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
 have=$("$wb" --version 2>/dev/null | awk '{print $2}') || true
 [ "$have" = "$want" ] || { echo "wasm-bindgen $want needed (found: ${have:-none}): cargo install wasm-bindgen-cli --version $want" >&2; exit 1; }
+# (the functions' names are half of the file, and serve only a profiler and a crash's stack: NAMES=1 keeps them)
+names=--remove-name-section
+[ "${NAMES:-0}" = 0 ] || names=
 rm -rf "$out" && mkdir -p "$out"
 # (one after the other: both builds link target/wasm32-unknown-unknown/release/bytefield.wasm)
+# (SIMD: every browser with WebAssembly has had it for years, and the vector arithmetic is much slower without)
+export RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+simd128"
 cargo build --release --target wasm32-unknown-unknown -p bytefield-client --no-default-features
-"$wb" --no-typescript --target web --out-dir "$out" --out-name bytefield target/wasm32-unknown-unknown/release/bytefield.wasm
+"$wb" --no-typescript $names --target web --out-dir "$out" --out-name bytefield target/wasm32-unknown-unknown/release/bytefield.wasm
 if [ "${WEBGPU:-1}" != 0 ]; then
   cargo build --release --target wasm32-unknown-unknown -p bytefield-client --no-default-features --features webgpu
-  "$wb" --no-typescript --target web --out-dir "$out" --out-name bytefield-webgpu target/wasm32-unknown-unknown/release/bytefield.wasm
+  "$wb" --no-typescript $names --target web --out-dir "$out" --out-name bytefield-webgpu target/wasm32-unknown-unknown/release/bytefield.wasm
 fi
-cp web/folder.js "$out/"
+cp web/folder.js web/keep.js web/sound.js "$out/"
+# (the licences go with the program, and the page names the source it was built from: SOURCE=<address> for a fork's)
+cp LICENSE NOTICE CREDITS.md THIRD_PARTY.md "$out/"
+source="${SOURCE:-https://github.com/revival-forge/bytefield}"
 # (the build's stamp: in the console, and in the addresses of the game's files)
 stamp="$(git rev-parse --short HEAD 2>/dev/null || echo local)$(git diff --quiet HEAD -- 2>/dev/null || echo +)-$(date -u +%Y%m%d%H%M)"
-sed "s|const BUILD = 'dev';|const BUILD = '$stamp';|" web/index.html > "$out/index.html"
+sed -e "s|const BUILD = 'dev';|const BUILD = '$stamp';|" -e "s|https://github.com/revival-forge/bytefield|$source|" web/index.html > "$out/index.html"
 fonts=""
 for d in "${DEJAVU:-}" /usr/share/fonts/truetype/dejavu /usr/share/fonts/TTF /usr/share/fonts/dejavu-sans-fonts /opt/homebrew/share/fonts /usr/local/share/fonts; do
   if [ -n "$d" ] && [ -f "$d/DejaVuSans.ttf" ] && [ -f "$d/DejaVuSansMono.ttf" ]; then fonts=$d; break; fi
