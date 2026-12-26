@@ -123,6 +123,28 @@ struct Showing {
 pub struct Movies {
     queue: VecDeque<PathBuf>,
     now: Option<Showing>,
+    settling: Settling,
+}
+
+/// A browser prepares what draws the menu (its pipelines) while the first frames wait for it, seconds in all: a movie or
+/// the menu's music begun meanwhile stopped, and went on. Until the frames come steadily, "Loading…" over it all and
+/// nothing starts. (On the desktop it is done in the background.)
+#[derive(Default)]
+struct Settling {
+    cover: Option<Entity>,
+    steady: u32,
+    waited: f32,
+    over: bool,
+}
+
+impl Settling {
+    /// A frame that took `frame` seconds: whether to start. A slow computer's frames are never quick: not for longer than 10 s.
+    fn done(&mut self, frame: f32) -> bool {
+        self.steady = if frame < 0.1 { self.steady + 1 } else { 0 };
+        self.waited += frame;
+        self.over |= self.steady >= 15 || self.waited >= 10.0;
+        self.over
+    }
 }
 
 impl Movies {
@@ -141,7 +163,7 @@ impl Movies {
                 resolve(game, mod_name, file)
             })
             .collect();
-        Movies { queue, now: None }
+        Movies { queue, ..default() }
     }
 
     /// Without the first `n`.
@@ -284,6 +306,24 @@ pub fn play(mut commands: Commands, mut movies: ResMut<Movies>, mut images: ResM
     let skip = keys.get_just_pressed().next().is_some() || mouse.get_just_pressed().next().is_some();
     if skip {
         movies.queue.clear();
+    }
+    if cfg!(target_arch = "wasm32") && !movies.settling.over {
+        // (a press here skips the movies, not the wait: the menu would only stand still in its place)
+        if !movies.settling.done(time.delta_secs()) {
+            if movies.settling.cover.is_none() {
+                let text = crate::lang::ours("PAGE_LOADING").unwrap_or_default();
+                let cover = commands
+                    .spawn((Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() }, BackgroundColor(Color::BLACK), GlobalZIndex(1000)))
+                    .with_child((Text::new(text), TextFont { font_size: FontSize::Px(14.0), ..default() }, TextColor(Color::srgb(0.8, 0.8, 0.8))))
+                    .id();
+                movies.settling.cover = Some(cover);
+            }
+            return;
+        }
+        info!("the frames are steady after {:.1} s", movies.settling.waited);
+    }
+    if let Some(cover) = movies.settling.cover.take() {
+        commands.entity(cover).despawn();
     }
     if let Some(s) = movies.now.as_mut() {
         let t = now - s.started;
@@ -497,6 +537,17 @@ mod tests {
         assert!(p.frame(1000.0).unwrap() == first && p.next == 1 && !p.over);
     }
 
+    #[test]
+    fn the_start_waits_for_steady_frames() {
+        let mut s = super::Settling::default();
+        // quick ones, one long, then quick again
+        assert!(!(0..14).any(|_| s.done(0.016)) && !s.done(1.5));
+        assert!(!(0..14).any(|_| s.done(0.016)) && s.done(0.016) && s.done(2.0));
+        // never quick: ten seconds
+        let mut s = super::Settling::default();
+        assert_eq!((1..100).find(|_| s.done(0.5)), Some(20));
+    }
+
     /// Any key or mouse button, at any time: all the start's movies are over, not only the one on screen.
     #[test]
     fn a_press_goes_past_all_the_movies() {
@@ -504,7 +555,7 @@ mod tests {
         let Some(path) = super::background(&game, "bf1942") else { return };
         for button in [false, true] {
             let mut app = App::new();
-            app.insert_resource(Movies { queue: [path.clone(), path.clone(), path.clone()].into(), now: None });
+            app.insert_resource(Movies { queue: [path.clone(), path.clone(), path.clone()].into(), ..default() });
             app.init_resource::<Assets<Image>>().init_resource::<Time<Real>>().init_resource::<ButtonInput<KeyCode>>().init_resource::<ButtonInput<MouseButton>>();
             app.add_systems(Update, super::play.run_if(resource_exists::<Movies>));
             app.update();
