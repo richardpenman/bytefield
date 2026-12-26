@@ -78,10 +78,9 @@ pub fn background(game: &Path, mod_name: &str) -> Option<PathBuf> {
 fn find_nocase(root: &Path, rel: &str) -> Option<PathBuf> {
     let mut at = root.to_path_buf();
     for part in rel.split(['/', '\\']).filter(|p| !p.is_empty()) {
-        let next = std::fs::read_dir(&at).ok()?.flatten().find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(part))?;
-        at = next.path();
+        at = bytefield_vfs::fs::read_dir(&at).ok()?.into_iter().find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(part)))?;
     }
-    at.is_file().then_some(at)
+    (!bytefield_vfs::fs::is_dir(&at)).then_some(at)
 }
 
 /// The movie's sound, converted once (None: it has none, or no ffmpeg).
@@ -210,7 +209,8 @@ pub struct MenuMusic {
 
 impl MenuMusic {
     pub fn for_mod(game: &Path, mod_name: &str) -> MenuMusic {
-        let file = std::fs::read_to_string(game.join("Mods").join(mod_name).join("init.con")).ok().and_then(|t| {
+        let file = bytefield_vfs::fs::read(game.join("Mods").join(mod_name).join("init.con")).ok().and_then(|t| {
+            let t = String::from_utf8_lossy(&t);
             t.lines().find_map(|l| {
                 let mut w = l.split_whitespace();
                 w.next()?.eq_ignore_ascii_case("Game.setMenuMusicFilename").then(|| w.next().map(|f| f.trim_matches('"').to_string()))?

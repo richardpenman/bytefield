@@ -14,6 +14,7 @@
   #picker label.button { padding: 10px 18px; border: 1px solid #888; border-radius: 4px; background: #333; cursor: pointer; }
   #picker .note { color: #999; font-size: 14px; max-width: 34em; line-height: 1.4; }
   #picker .error { color: #f88; }
+  #picker a { color: #9bd; }
 </style>
 </head>
 <body>
@@ -22,10 +23,12 @@
 <div id="picker">
   <div>Bytefield plays Battlefield 1942 from your own copy of the game.</div>
   <label class="button">Choose your Battlefield 1942 folder…<input id="folder" type="file" webkitdirectory hidden></label>
-  <label><input id="sound" type="checkbox"> with sound (about 220 MB more to read)</label>
   <div class="note">The folder with <code>Mods/bf1942</code> in it. Its files are read here, in your browser, and are not
-    uploaded anywhere. The movies and the music are left out.</div>
+    uploaded anywhere.</div>
   <div id="picked" class="note"></div>
+  <div class="note">Free software under the GNU GPL 3: <a href="https://github.com/revival-forge/bytefield">source</a>,
+    <a href="LICENSE">licence</a>, <a href="THIRD_PARTY.md">third parties</a>. A fan project, not affiliated with or endorsed by
+    Electronic Arts or DICE; it contains none of the game's data. Battlefield 1942 is a trademark of Electronic Arts Inc.</div>
 </div>
 <script type="module">
   // The browser build of Bytefield (experimental): bytefield.js and bytefield_bg.wasm (WebGL2), bytefield-webgpu.js and
@@ -48,7 +51,7 @@
   try { ({ default: init } = await import((gpu === 'webgpu' ? './bytefield-webgpu.js' : './bytefield.js') + v)); }
   catch (e) { if (gpu !== 'webgpu') throw e; gpu = 'webgl2'; ({ default: init } = await import('./bytefield.js' + v)); }
   console.log('Bytefield renderer', gpu);
-  import { gameFiles, modsIn, readAll } from './folder.js';
+  const [{ gameFiles, modsIn, openAll }, { startSound }, { kept, keep }] = await Promise.all(['folder', 'sound', 'keep'].map((f) => import(`./${f}.js${v}`)));
   document.getElementById('bytefield').addEventListener('contextmenu', e => e.preventDefault());
   // (the game draws over the page from its first frames on: the loading text goes once it is up)
   let ready;
@@ -99,7 +102,7 @@
     status.textContent = '';
     return new Promise((resolve) => {
       document.getElementById('folder').addEventListener('change', async (ev) => {
-        const chosen = gameFiles(ev.target.files, { sound: document.getElementById('sound').checked });
+        const chosen = gameFiles(ev.target.files);
         const mods = chosen && modsIn(chosen);
         if (!mods || !mods.length) {
           picked.className = 'note error';
@@ -107,22 +110,25 @@
           return;
         }
         picker.style.display = 'none';
+        startSound();
         const mb = (n) => Math.round(n / 1048576);
-        const files = await readAll(chosen, (done, total) => { status.textContent = `Reading your game… ${mb(done)} / ${mb(total)} MB`; });
+        const { files, read } = await openAll(chosen, (done, total) => { status.textContent = `Reading your game… ${mb(done)} / ${mb(total)} MB`; });
         status.textContent = 'Loading…';
         globalThis.bytefieldFiles = new Map([...(globalThis.bytefieldFiles || []), ...files]);
+        globalThis.bytefieldRead = read;
         globalThis.bytefieldArgs = ['/game', mods[0], ...(q.get('args') || '').split(' ').filter(Boolean)];
         resolve();
       });
     });
   }
-  // A browser has no LANG: the browser's own language, if the game has it (as `--lang`; else the game's default)
-  function browserLanguage() {
-    const args = globalThis.bytefieldArgs;
-    const l = (navigator.language || '').slice(0, 2).toLowerCase();
-    if (args && !args.includes('--lang') && ['en', 'fr', 'it', 'es', 'de'].includes(l)) args.push('--lang', l);
+  // What the game kept on an earlier visit (its settings, the keys, each level's ground for the bots), and where it puts
+  // more: this browser's own storage. Without it (a private window) the game starts as on a first visit.
+  async function restoreKept() {
+    globalThis.bytefieldFiles ??= new Map();
+    for (const [path, bytes] of await kept()) globalThis.bytefieldFiles.set(path, bytes);
+    globalThis.bytefieldKeep = keep;
   }
-  (pack ? fetchPack() : pickFolder()).then(() => { browserLanguage(); watchStart(); return fetchFonts(); }).then(() => init({ module_or_path: (gpu === 'webgpu' ? './bytefield-webgpu_bg.wasm' : './bytefield_bg.wasm') + v })).catch(e => {
+  (pack ? fetchPack() : pickFolder()).then(restoreKept).then(() => { watchStart(); return fetchFonts(); }).then(() => init({ module_or_path: (gpu === 'webgpu' ? './bytefield-webgpu_bg.wasm' : './bytefield_bg.wasm') + v })).catch(e => {
     if (ready) clearInterval(ready);
     // (winit leaves its event loop by throwing: that one is expected)
     if (!String(e).includes('Using exceptions for control flow')) {

@@ -151,10 +151,10 @@ pub fn system_language() -> &'static str {
     system_language_known().unwrap_or("English")
 }
 
-/// The system's language (LC_ALL, LC_MESSAGES, LANG, Windows' LocaleName, or macOS' first preferred language), if it is
-/// one of the lexicon's.
+/// The system's language (LC_ALL, LC_MESSAGES, LANG, Windows' LocaleName, macOS' first preferred language, or the
+/// browser's), if it is one of the lexicon's.
 pub fn system_language_known() -> Option<&'static str> {
-    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())).or_else(windows_locale).or_else(macos_locale).unwrap_or_default();
+    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())).or_else(windows_locale).or_else(macos_locale).or_else(browser_locale).unwrap_or_default();
     crate::settings::language_name(locale.split(['_', '-', '.', '@']).next().unwrap_or(""))
 }
 
@@ -186,6 +186,18 @@ fn macos_locale() -> Option<String> {
     }
     let out = std::process::Command::new("defaults").args(["read", "-g", "AppleLanguages"]).output().ok()?;
     first_in_apple_languages(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// In a browser, its own language (`navigator.language`: `en-US`).
+#[cfg(target_arch = "wasm32")]
+fn browser_locale() -> Option<String> {
+    let navigator = js_sys::Reflect::get(&js_sys::global(), &"navigator".into()).ok()?;
+    js_sys::Reflect::get(&navigator, &"language".into()).ok()?.as_string()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn browser_locale() -> Option<String> {
+    None
 }
 
 /// `key`: the lexicon's text, else ours, else the key itself.

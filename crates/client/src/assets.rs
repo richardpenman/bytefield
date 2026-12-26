@@ -153,6 +153,7 @@ pub fn rgba_image(img: &Rgba) -> Image {
 static GRAPHICS: std::sync::RwLock<Option<bytefield_content::Graphics>> = std::sync::RwLock::new(None);
 
 pub fn set_graphics(g: bytefield_content::Graphics) {
+    let g = if crate::graphics::WEBGL2 { crate::graphics::without_depth(g) } else { g };
     if let Ok(mut w) = GRAPHICS.write() {
         *w = Some(g);
     }

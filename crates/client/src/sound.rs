@@ -2,7 +2,8 @@
 //! simulation's events. A `Mixer` sums the voices (a wav at a speed, with a gain per ear); the
 //! game thread works out each voice's gain and pitch every frame from its sample's effects (the
 //! distance to the listener, the time since it started or was released) and the 3D falloff, and
-//! `cpal` takes the mix (feature `audio`; without it, or without a device, all stays silent).
+//! `cpal` takes the mix (feature `audio`; without it, or without a device, all stays silent). In a browser the page
+//! takes it, mixed a little ahead each frame (`web_audio`; web/sound.js).
 //!
 //! What sounds: shots, reloads and effects; the vehicles' engines, tracks and turrets
 //! while they have a driver (`Default` is the engine's rpm or the turret's speed, `Speed` the
@@ -678,8 +679,10 @@ impl Area {
 /// The audio device (feature `audio`).
 #[cfg(feature = "audio")]
 struct Device(#[allow(dead_code)] cpal::Stream);
-#[cfg(not(feature = "audio"))]
+#[cfg(all(not(feature = "audio"), not(target_arch = "wasm32")))]
 struct Device;
+#[cfg(all(not(feature = "audio"), target_arch = "wasm32"))]
+struct Device(web_audio::Page);
 
 // SAFETY: the stream is only kept alive, never touched from another thread.
 unsafe impl Send for Device {}
@@ -716,9 +719,50 @@ fn open_device(mixer: Arc<Mutex<Mixer>>) -> Option<Device> {
     Some(Device(stream))
 }
 
-#[cfg(not(feature = "audio"))]
+#[cfg(all(not(feature = "audio"), not(target_arch = "wasm32")))]
 fn open_device(_: Arc<Mutex<Mixer>>) -> Option<Device> {
     None
+}
+
+#[cfg(all(not(feature = "audio"), target_arch = "wasm32"))]
+fn open_device(_: Arc<Mutex<Mixer>>) -> Option<Device> {
+    let page = web_audio::Page::find()?;
+    info!("sound: {} Hz, the page's", page.rate);
+    Some(Device(page))
+}
+
+/// The page's sound (`bytefieldSound` of web/sound.js): it says how many frames more it wants now, and queues those given.
+/// One thread draws, simulates and mixes here, so the mix goes ahead by about two of the page's frames.
+#[cfg(all(not(feature = "audio"), target_arch = "wasm32"))]
+mod web_audio {
+    use super::*;
+    use wasm_bindgen::{JsCast, JsValue};
+
+    pub struct Page {
+        pub rate: u32,
+        want: js_sys::Function,
+        push: js_sys::Function,
+        buf: Vec<f32>,
+    }
+
+    impl Page {
+        pub fn find() -> Option<Page> {
+            let s = js_sys::Reflect::get(&js_sys::global(), &"bytefieldSound".into()).ok()?;
+            let get = |k: &str| js_sys::Reflect::get(&s, &k.into()).ok();
+            Some(Page { rate: get("rate")?.as_f64()? as u32, want: get("want")?.dyn_into().ok()?, push: get("push")?.dyn_into().ok()?, buf: Vec::new() })
+        }
+    }
+
+    pub fn pump(mut s: ResMut<Sounds>) {
+        let s = &mut *s;
+        let Some(Device(p)) = &mut s.device else { return };
+        let n = p.want.call0(&JsValue::NULL).ok().and_then(|n| n.as_f64()).unwrap_or(0.0) as usize;
+        if n > 0 {
+            p.buf.resize(2 * n, 0.0);
+            s.mixer.lock().unwrap().mix(&mut p.buf, p.rate);
+            let _ = p.push.call1(&JsValue::NULL, &js_sys::Float32Array::from(&p.buf[..]));
+        }
+    }
 }
 
 pub struct SoundPlugin;
@@ -731,6 +775,8 @@ impl Plugin for SoundPlugin {
             info!("sound: no audio device, silent");
         }
         app.insert_resource(s).add_systems(Update, update.after(crate::effects::EffectsUpdate).run_if(resource_exists::<Game>));
+        #[cfg(all(not(feature = "audio"), target_arch = "wasm32"))]
+        app.add_systems(PostUpdate, web_audio::pump);
     }
 }
 
