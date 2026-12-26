@@ -1,0 +1,79 @@
+# This fork's GitHub Pages: every push to main that passes the tests is built for the browser and published
+# (https://richardpenman.github.io/bytefield/). A pages-* branch is tested and built, not published.
+#
+# Storage: nothing is uploaded as an artifact, so nothing here counts against the account's allowance. What is built goes
+# straight to the gh-pages branch, whose one commit is replaced. GitHub's own deployment leaves an artifact of some 30 MB for
+# a day: the older ones are deleted after each publishing. The compiler's cache has an allowance of its own (10 GB a
+# repository, the oldest thrown out) and is kept for main alone.
+name: pages
+on:
+  push:
+    branches: [main, 'pages-*']
+    paths-ignore: ['docs/**', '**.md']
+  workflow_dispatch:
+# (a newer push takes the place of the one being built)
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+      # (no game data: the tests that need it are skipped, and are run by hand)
+      - run: BYTEFIELD_GAME="$PWD/target/no-game" cargo test --release --workspace
+  web:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write # the gh-pages branch
+      pages: write # to ask for its deployment
+      actions: write # to delete the older deployments' artifacts
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: sudo apt-get update && sudo apt-get install -y fonts-dejavu-core
+      - name: wasm-bindgen, of the version in Cargo.lock
+        run: |
+          want=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
+          wasm-bindgen --version 2>/dev/null | grep -qF "$want" || cargo install wasm-bindgen-cli --version "$want" --locked
+      - run: SOURCE="https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA" scripts/build-web
+      - run: scripts/publish-pages target/web "https://github.com/$GITHUB_REPOSITORY.git" --dry
+      - name: Publish
+        if: github.ref == 'refs/heads/main'
+        run: |
+          gh auth setup-git
+          scripts/publish-pages target/web "https://github.com/$GITHUB_REPOSITORY.git"
+      - name: Wait until the site serves this build
+        if: github.ref == 'refs/heads/main'
+        run: |
+          stamp=$(grep -o "BUILD = '[^']*'" target/web/index.html)
+          site="https://$GITHUB_REPOSITORY_OWNER.github.io/${GITHUB_REPOSITORY#*/}/"
+          for i in $(seq 40); do
+            curl -s "$site?t=$GITHUB_RUN_ID-$i" | grep -qF "$stamp" && { echo "$site serves $stamp"; exit 0; }
+            # (a push made with a workflow's token may not start the deployment by itself)
+            [ "$i" != 12 ] || gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds" || true
+            sleep 10
+          done
+          echo "the site does not serve $stamp" >&2; exit 1
+      - name: Delete the older deployments' artifacts
+        if: github.ref == 'refs/heads/main'
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=github-pages&per_page=100" --jq '.artifacts | sort_by(.created_at) | reverse | .[1:][].id' |
+            while read -r id; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"; done
