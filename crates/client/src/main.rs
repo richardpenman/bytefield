@@ -46,6 +46,8 @@ mod menu;
 mod minimap;
 mod model;
 mod movie;
+#[cfg(target_arch = "wasm32")]
+mod page_mouse;
 mod play;
 mod briefing;
 mod respawn;
@@ -705,6 +707,8 @@ fn main() {
     app.add_plugins(bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin::<heat::HeatHaze>::default());
     app.init_resource::<heat::Blasts>();
     app.add_plugins((shadows::ShadowsPlugin, skin::SkinPlugin, backdrop::BackdropPlugin, warmup::WarmupPlugin));
+    #[cfg(target_arch = "wasm32")]
+    app.add_plugins(page_mouse::PageMousePlugin);
     app.set_error_handler(log_system_error);
     app.add_plugins((MaterialPlugin::<level::TerrainMaterial>::default(), MaterialPlugin::<level::WaterMaterial>::default(), MaterialPlugin::<level::TreeMaterial>::default(), MaterialPlugin::<level::BillboardMaterial>::default(), MaterialPlugin::<level::BakedMaterial>::default(), MaterialPlugin::<effects::ParticleMaterial>::default(), MaterialPlugin::<envmap::EnvMapMaterial>::default(), MaterialPlugin::<grass::GrassMaterial>::default()));
     app

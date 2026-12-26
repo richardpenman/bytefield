@@ -27,7 +27,7 @@ if [ "${WEBGPU:-1}" != 0 ]; then
   cargo build --release --target wasm32-unknown-unknown -p bytefield-client --no-default-features --features webgpu
   "$wb" --no-typescript $names --target web --out-dir "$out" --out-name bytefield-webgpu target/wasm32-unknown-unknown/release/bytefield.wasm
 fi
-cp web/folder.js web/keep.js web/sound.js "$out/"
+cp web/folder.js web/keep.js web/sound.js web/mouse.js "$out/"
 # (the licences go with the program, and the page names the source it was built from: SOURCE=<address> for a fork's)
 cp LICENSE NOTICE CREDITS.md THIRD_PARTY.md "$out/"
 source="${SOURCE:-https://github.com/revival-forge/bytefield}"

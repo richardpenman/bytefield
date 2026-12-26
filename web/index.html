@@ -9,6 +9,8 @@
   #bytefield { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; display: block; outline: none; }
   #status { position: absolute; inset: 0; z-index: 0; display: flex; align-items: center; justify-content: center;
             color: #ccc; font: 18px sans-serif; pointer-events: none; }
+  #mouse { position: absolute; left: 50%; top: 12%; transform: translateX(-50%); z-index: 2; padding: 8px 14px; border-radius: 4px;
+           color: #eee; background: #000a; font: 16px sans-serif; pointer-events: none; }
   #picker { position: absolute; inset: 0; z-index: 3; display: none; flex-direction: column; align-items: center;
             justify-content: center; gap: 14px; color: #ddd; background: #111; font: 16px sans-serif; text-align: center; }
   #picker label.button { padding: 10px 18px; border: 1px solid #888; border-radius: 4px; background: #333; cursor: pointer; }
@@ -20,6 +22,7 @@
 <body>
 <canvas id="bytefield" tabindex="0"></canvas>
 <div id="status">Loading…</div>
+<div id="mouse" hidden>Click to turn with the mouse</div>
 <div id="picker">
   <div>Bytefield plays Battlefield 1942 from your own copy of the game.</div>
   <label class="button">Choose your Battlefield 1942 folder…<input id="folder" type="file" webkitdirectory hidden></label>
@@ -51,8 +54,9 @@
   try { ({ default: init } = await import((gpu === 'webgpu' ? './bytefield-webgpu.js' : './bytefield.js') + v)); }
   catch (e) { if (gpu !== 'webgpu') throw e; gpu = 'webgl2'; ({ default: init } = await import('./bytefield.js' + v)); }
   console.log('Bytefield renderer', gpu);
-  const [{ gameFiles, modsIn, openAll }, { startSound }, { kept, keep }] = await Promise.all(['folder', 'sound', 'keep'].map((f) => import(`./${f}.js${v}`)));
+  const [{ gameFiles, modsIn, openAll }, { startSound }, { kept, keep }, { watchMouse }] = await Promise.all(['folder', 'sound', 'keep', 'mouse'].map((f) => import(`./${f}.js${v}`)));
   document.getElementById('bytefield').addEventListener('contextmenu', e => e.preventDefault());
+  watchMouse(document.getElementById('bytefield'), document.getElementById('mouse'));
   // (the game draws over the page from its first frames on: the loading text goes once it is up)
   let ready;
   function watchStart() {
