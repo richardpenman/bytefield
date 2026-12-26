@@ -1,0 +1,10 @@
+[package]
+name = "bytefield-bink"
+description = "Bink video and sound (.bik, versions f to k), a safe port of ffmpeg's decoders"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+[dev-dependencies]
+bytefield-testdata = { path = "../testdata" }

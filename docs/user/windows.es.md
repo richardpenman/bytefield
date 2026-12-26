@@ -46,8 +46,6 @@ Bytefield solo lee sus ficheros.
 3. En el menú: **MULTIJUGADOR → CREAR PARTIDA**, elige mapa y número de bots e **INICIAR**. Antes de aparecer, elige punto
    de aparición con ← → y kit con 1–5, y **LISTO**.
 
-Los vídeos del principio solo salen si tienes `ffmpeg` instalado y en el PATH; si no, se saltan.
-
 ## 5. Mods y HD Remaster (opcional)
 
 ### Elegir el mod

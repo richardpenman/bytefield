@@ -48,9 +48,6 @@ There are no ready-made packages for macOS: Bytefield is built from its source, 
 3. In the menu: **MULTIPLAYER → CREATE GAME**, pick a map and the number of bots, **START**. In game, before you
    spawn, choose a spawn point with ← → and a kit with 1–5, then **READY**.
 
-The intro movies only play if `ffmpeg` is installed (for example with Homebrew: `brew install ffmpeg`); without it they
-are skipped. Bytefield also looks in Homebrew's folders, for when it is not started from a Terminal.
-
 ## 5. Keys on a Mac keyboard
 
 The controls are the same as on a PC. On a Mac keyboard the function keys F1–F12 may control brightness, sound and

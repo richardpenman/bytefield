@@ -46,8 +46,6 @@ Bytefield only reads its files.
 3. In the menu: **MULTIPLAYER → CREATE GAME**, pick a map and the number of bots, **START**. In game, before you
    spawn, choose a spawn point with ← → and a kit with 1–5, then **READY**.
 
-The intro movies only play if `ffmpeg` is installed and on the PATH; without it they are skipped.
-
 ## 5. Mods and the HD Remaster (optional)
 
 ### Choosing the mod

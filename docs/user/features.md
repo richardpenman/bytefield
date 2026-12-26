@@ -124,4 +124,3 @@ Bytefield has its own network protocol: Bytefield clients play with each other, 
 - **G**: pick up the kit at your feet.
 - **Ctrl+F11**: a mark for a bug report (screenshot plus game state; type a note, Enter). **Ctrl+F12**: an overlay
   with frame rate and position.
-- The intro movies need `ffmpeg` installed; without it they are skipped.
