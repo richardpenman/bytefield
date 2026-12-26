@@ -153,10 +153,13 @@ mod paged {
         Paged { path: Arc<str>, size: u64, read: Reader },
     }
 
-    /// Read at once around what is asked, and how many of these are remembered (32 MB): an archive's files are asked for one
-    /// by one, neighbours after each other.
-    const BLOCK: u64 = 512 << 10;
-    const BLOCKS: usize = 64;
+    /// Read at once around what is asked, and how many of these are remembered (32 MB). Small, as the start opens every
+    /// archive for its head and its table alone: with 512 KB, some 100 MB were read to show the menu.
+    const BLOCK: u64 = 64 << 10;
+    const BLOCKS: usize = 512;
+    /// The blocks read at once when the one before is remembered: an archive's files are asked for one by one, neighbours
+    /// after each other, and each request to the page costs the same however long.
+    const AHEAD: u64 = 8;
 
     struct Block {
         path: Arc<str>,
@@ -179,12 +182,18 @@ mod paged {
             recent.push(b);
             return Ok(bytes);
         }
-        let bytes = Arc::new(ask(path, read, at, BLOCK.min(size - at) as usize)?);
-        if recent.len() >= BLOCKS {
-            recent.remove(0);
+        let in_turn = at > 0 && recent.iter().rev().any(|b| b.at == at - BLOCK && b.path == *path);
+        let got = ask(path, read, at, (if in_turn { AHEAD * BLOCK } else { BLOCK }).min(size - at) as usize)?;
+        // (the one asked for last: the last used)
+        for (i, part) in got.chunks(BLOCK as usize).enumerate().rev() {
+            let at = at + i as u64 * BLOCK;
+            recent.retain(|b| b.at != at || b.path != *path);
+            if recent.len() >= BLOCKS {
+                recent.remove(0);
+            }
+            recent.push(Block { path: path.clone(), at, bytes: Arc::new(part.to_vec()) });
         }
-        recent.push(Block { path: path.clone(), at, bytes: bytes.clone() });
-        Ok(bytes)
+        Ok(recent.last().unwrap().bytes.clone())
     }
 
     impl Content {
@@ -284,6 +293,34 @@ mod paged {
                 assert_eq!(got[0].len() as u64, (len as u64).min(SIZE.saturating_sub(at)));
             }
             assert_eq!(a.seek(SeekFrom::End(-4)).unwrap(), SIZE - 4);
+        }
+
+        /// An archive opened (its head, its table) costs two small reads; one read through costs few, long ones.
+        #[test]
+        fn a_look_reads_little_and_a_reading_reads_ahead() {
+            use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+            static ASKED: AtomicU64 = AtomicU64::new(0);
+            static BYTES: AtomicU64 = AtomicU64::new(0);
+            const SIZE: u64 = 40 * BLOCK + 77;
+            let read: Reader = |_, at, len| {
+                ASKED.fetch_add(1, Relaxed);
+                BYTES.fetch_add(len as u64, Relaxed);
+                (at + len as u64 <= SIZE).then(|| (at..at + len as u64).map(byte).collect())
+            };
+            let mut f = File::new(Content::Paged { path: "/look.rfa".into(), size: SIZE, read });
+            let mut few = [0; 8];
+            f.read_exact(&mut few).unwrap();
+            f.seek(SeekFrom::Start(30 * BLOCK + 5)).unwrap();
+            f.read_exact(&mut few).unwrap();
+            assert_eq!((ASKED.load(Relaxed), BYTES.load(Relaxed)), (2, 2 * BLOCK));
+            f.seek(SeekFrom::Start(0)).unwrap();
+            let mut part = vec![0; 5000];
+            for at in (0..SIZE).step_by(5000) {
+                let n = part.len().min((SIZE - at) as usize);
+                f.read_exact(&mut part[..n]).unwrap();
+                assert!(part[..n].iter().enumerate().all(|(i, &b)| b == byte(at + i as u64)), "at {at}");
+            }
+            assert!(ASKED.load(Relaxed) <= 2 + 40 / AHEAD + 2, "{} reads", ASKED.load(Relaxed));
         }
     }
 }
