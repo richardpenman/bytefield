@@ -381,7 +381,12 @@ impl Plugin for MenuPlugin {
         app.init_resource::<Steps>()
             .add_systems(First, run_steps)
             // (each on its own: Esc takes the Menu away in the sync points of this chain, which panicked its next system)
-            .add_systems(Update, (dropped, define_key, build, buttons, wheel, typing, scale, load).chain().distributive_run_if(resource_exists::<Menu>))
+            // (under the start's movies the menu takes no input, and `play` comes after it: the press that ends them is
+            // not also a click on the menu)
+            .add_systems(Update, {
+                let no_movie = || not(resource_exists::<crate::movie::Movies>);
+                (dropped, define_key.run_if(no_movie()), build, buttons.run_if(no_movie()), wheel.run_if(no_movie()), typing.run_if(no_movie()), scale, load).chain().distributive_run_if(resource_exists::<Menu>).before(crate::movie::play)
+            })
             .add_systems(Update, escape.before(crate::play::chat_box).before(define_key).run_if(resource_exists::<crate::play::Game>));
     }
 }

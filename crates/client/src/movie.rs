@@ -1,6 +1,6 @@
 //! The Bink movies and music: the start's movies (`Game/Startup.con`:
-//! `renderer.playBink <file> <seconds>`, EA, Dice, Intro and Legal, each skippable once that long
-//! has gone) and the menu's music (`Game.setMenuMusicFilename` of the mod's `init.con`).
+//! `renderer.playBink <file> <seconds>`, EA, Dice, Intro and Legal; any key or mouse button goes past them all,
+//! to the menu) and the menu's music (`Game.setMenuMusicFilename` of the mod's `init.con`).
 //!
 //! Bink is decoded by `bytefield_bink`, each frame when its time comes and the sound by the mixer as it plays (`sound::Song`).
 
@@ -114,7 +114,6 @@ struct Showing {
     image: Handle<Image>,
     root: Entity,
     voice: Option<u64>,
-    skip_after: f32,
     started: f32,
     shown: u64,
 }
@@ -122,12 +121,13 @@ struct Showing {
 /// The movies still to play, in order, and the one playing.
 #[derive(Resource, Default)]
 pub struct Movies {
-    queue: VecDeque<(PathBuf, f32)>,
+    queue: VecDeque<PathBuf>,
     now: Option<Showing>,
 }
 
 impl Movies {
-    /// The start's movies of `Game/Startup.con` (the vfs's), the files where the game has them.
+    /// The start's movies of `Game/Startup.con` (the vfs's), the files where the game has them. (Its seconds, how long
+    /// each must play before it can be skipped, are not followed: a player who presses something wants the menu.)
     pub fn start(vfs: &bytefield_vfs::Vfs, game: &Path, mod_name: &str) -> Movies {
         let text = ["bf1942/game/startup.con", "Bf1942/Game/Startup.con"].iter().find_map(|p| vfs.read(p).ok()).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
         let queue = text
@@ -138,8 +138,7 @@ impl Movies {
                     return None;
                 }
                 let file = w.next()?.trim_matches('"');
-                let skip = w.next().and_then(|s| s.parse().ok()).unwrap_or(0.0);
-                Some((resolve(game, mod_name, file)?, skip))
+                resolve(game, mod_name, file)
             })
             .collect();
         Movies { queue, now: None }
@@ -279,9 +278,13 @@ fn smaller(p: &[u8], (w, h): (usize, usize), (tw, th): (usize, usize)) -> Vec<u8
     out
 }
 
-fn play(mut commands: Commands, mut movies: ResMut<Movies>, mut images: ResMut<Assets<Image>>, sounds: Option<Res<Sounds>>, time: Res<Time<Real>>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>) {
+/// Plays the start's movies one after another; any key or mouse button ends them all.
+pub fn play(mut commands: Commands, mut movies: ResMut<Movies>, mut images: ResMut<Assets<Image>>, sounds: Option<Res<Sounds>>, time: Res<Time<Real>>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>) {
     let now = time.elapsed_secs();
-    let skip = keys.any_just_pressed([KeyCode::Escape, KeyCode::Space, KeyCode::Enter]) || mouse.just_pressed(MouseButton::Left);
+    let skip = keys.get_just_pressed().next().is_some() || mouse.get_just_pressed().next().is_some();
+    if skip {
+        movies.queue.clear();
+    }
     if let Some(s) = movies.now.as_mut() {
         let t = now - s.started;
         let mut over = true;
@@ -295,7 +298,7 @@ fn play(mut commands: Commands, mut movies: ResMut<Movies>, mut images: ResMut<A
             }
             over = p.over;
         }
-        if over || (skip && t >= s.skip_after) {
+        if over || skip {
             let s = movies.now.take().unwrap();
             debug!("movie over at {t:.1} s, {} frames", s.shown);
             if let (Some(v), Some(snd)) = (s.voice, sounds.as_ref()) {
@@ -306,7 +309,7 @@ fn play(mut commands: Commands, mut movies: ResMut<Movies>, mut images: ResMut<A
             return;
         }
     }
-    let Some((path, skip_after)) = movies.queue.pop_front() else {
+    let Some(path) = movies.queue.pop_front() else {
         commands.remove_resource::<Movies>();
         return;
     };
@@ -319,8 +322,8 @@ fn play(mut commands: Commands, mut movies: ResMut<Movies>, mut images: ResMut<A
         .spawn((Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() }, BackgroundColor(Color::BLACK), GlobalZIndex(1000)))
         .with_child((Node { height: Val::Vh(100.0), width: Val::Vh(100.0 * w as f32 / h as f32), max_width: Val::Vw(100.0), ..default() }, ImageNode::new(image.clone())))
         .id();
-    info!("movie: {} ({}x{}, skippable after {skip_after} s)", path.display(), w, h);
-    movies.now = Some(Showing { picture, image, root, voice, skip_after, started: now, shown: 0 });
+    info!("movie: {} ({}x{})", path.display(), w, h);
+    movies.now = Some(Showing { picture, image, root, voice, started: now, shown: 0 });
 }
 
 /// The mod's music for a level loading (`Game.setLoadMusicFilename`), as [`MenuMusic`]'s. It goes on through the briefing until READY: level 3, nobody has heard the original.
@@ -492,6 +495,30 @@ mod tests {
         p.next = n;
         p.started = Some(1000.0 - n as f64 / fps);
         assert!(p.frame(1000.0).unwrap() == first && p.next == 1 && !p.over);
+    }
+
+    /// Any key or mouse button, at any time: all the start's movies are over, not only the one on screen.
+    #[test]
+    fn a_press_goes_past_all_the_movies() {
+        let game = bytefield_testdata::require!(Base);
+        let Some(path) = super::background(&game, "bf1942") else { return };
+        for button in [false, true] {
+            let mut app = App::new();
+            app.insert_resource(Movies { queue: [path.clone(), path.clone(), path.clone()].into(), now: None });
+            app.init_resource::<Assets<Image>>().init_resource::<Time<Real>>().init_resource::<ButtonInput<KeyCode>>().init_resource::<ButtonInput<MouseButton>>();
+            app.add_systems(Update, super::play.run_if(resource_exists::<Movies>));
+            app.update();
+            app.update();
+            assert!(app.world().resource::<Movies>().now.is_some() && app.world().resource::<Movies>().queue.len() == 2);
+            if button {
+                app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Right);
+            } else {
+                app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyA);
+            }
+            app.update();
+            assert!(!app.world().contains_resource::<Movies>());
+            assert_eq!(app.world_mut().query::<&ImageNode>().iter(app.world()).count(), 0);
+        }
     }
 
     /// GC_Podrace's pod has a movie for a screen (`texture "Mods\GCMOD\Movies\PodRacerCockpit"`): a
