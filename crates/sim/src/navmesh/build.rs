@@ -319,10 +319,14 @@ fn build_tile(world: &World, solids: &[Solid], bin: &[u32], p: &Params, tx: usiz
             tm.area_types.push(if w { AreaType::DEFAULT_WALKABLE } else { AreaType::NOT_WALKABLE });
         }
     }
+    // nothing to walk on (the open sea, most of an island's map): no polygon would come of it
+    if !tm.area_types.iter().any(|a| a.is_walkable()) {
+        return TileOut { verts: Vec::new(), polys: Vec::new(), detail: Vec::new(), stats: TileStats::default() };
+    }
     let aabb = rerecast::Aabb3d { min: Vec3::new(x0, ymin, z0), max: Vec3::new(x0 + span, ymax, z0 + span) };
     let (climb, height, radius) = (p.vx_climb(), p.vx_height(), p.vx_radius());
     let mut hf = HeightfieldBuilder { aabb, cell_size: p.cs, cell_height: p.ch }.build().expect("a heightfield");
-    hf.rasterize_triangles(&tm, climb).expect("rasterized");
+    super::raster::triangles(&mut hf, &tm, climb);
     hf.filter_low_hanging_walkable_obstacles(climb);
     // (Recast's ledge filter also cuts a span whose walkable neighbours differ by more than the climb, which leaves out any
     // slope steeper than atan(climb / 2 cs), 38.7° with 0.4 m and 0.25 m cells: the object ramps a soldier walks up to 46° went
