@@ -1,0 +1,26 @@
+#!/bin/bash
+# Publishes a browser build (scripts/build-web) to a repository's GitHub Pages: one commit without parents on its gh-pages
+# branch, replaced each time, so that the 65 MB files never pile up in the history. The engine only: nothing but the files
+# named here is ever published, and anything that looks like the game's data stops it.
+#   scripts/publish-pages <web_dir> <repository's address> [--dry]
+set -euo pipefail
+web=$(cd "$1" && pwd) repo="$2"
+dir=$(mktemp -d); trap 'rm -rf "${dir:?}"' EXIT
+cd "$web"
+for f in index.html folder.js keep.js sound.js mouse.js bytefield.js bytefield_bg.wasm bytefield-webgpu.js bytefield-webgpu_bg.wasm \
+         LICENSE NOTICE CREDITS.md THIRD_PARTY.md fonts/DejaVuSans.ttf fonts/DejaVuSansMono.ttf fonts/LICENSE; do
+  [ -f "$f" ] || { echo "missing: $f" >&2; exit 1; }
+  mkdir -p "$dir/$(dirname "$f")"; cp "$f" "$dir/$f"
+done
+touch "$dir/.nojekyll"
+bad=$(find "$dir" -type f \( -iname '*.rfa' -o -iname '*.bik' -o -iname '*.con' -o -iname '*.sm' -o -iname '*.dds' -o -iname '*.exe' -o -iname '*.zip' \))
+[ -z "$bad" ] || { echo "refusing, game data: $bad" >&2; exit 1; }
+big=$(find "$dir" -type f -size +99M); [ -z "$big" ] || { echo "over GitHub's 100 MB: $big" >&2; exit 1; }
+grep -Eq "BUILD = '[0-9a-f]+-" "$dir/index.html" || { echo "not built from a clean commit" >&2; exit 1; }
+(cd "$dir" && find . -type f -printf '%s %p\n' | sort -k2)
+[ "${3:-}" = --dry ] && { echo "dry run: nothing pushed"; exit 0; }
+cd "$dir" && git init -q -b gh-pages && git add -A
+git -c user.name="${PAGES_NAME:-github-actions[bot]}" -c user.email="${PAGES_EMAIL:-41898282+github-actions[bot]@users.noreply.github.com}" \
+  commit -q -m "Browser build $(grep -o "BUILD = '[^']*'" index.html | cut -d"'" -f2)"
+# (one request of a known size: in pieces, GitHub answered 408 to a push this large)
+git -c http.postBuffer=157286400 -c http.version=HTTP/1.1 push -q --force "$repo" gh-pages && echo pushed
