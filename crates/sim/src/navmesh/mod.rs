@@ -8,6 +8,7 @@
 //! onto and the steepest ramp it walks up.
 mod build;
 pub mod query;
+mod raster;
 pub mod view;
 
 use crate::World;
@@ -428,18 +429,14 @@ impl NavMesh {
     /// The mesh from the cache in `dir` ([`NavMesh::load_or_build`]), if it holds one for this level, these parameters and
     /// this generator.
     pub fn load(world: &World, params: &Params, dir: &Path) -> Option<NavMesh> {
-        let mut m = std::fs::read(Self::cache_path(world, params, dir)).ok().and_then(|b| bincode::deserialize::<NavMesh>(&b).ok())?;
+        let mut m = bytefield_vfs::fs::read(Self::cache_path(world, params, dir)).ok().and_then(|b| bincode::deserialize::<NavMesh>(&b).ok())?;
         m.ground = Some(Ground::of(world));
         Some(m)
     }
 
     /// Writes the mesh to the cache in `dir` ([`NavMesh::load_or_build`]).
     pub fn store(&self, world: &World, dir: &Path) -> std::io::Result<()> {
-        let path = Self::cache_path(world, &self.params, dir);
-        std::fs::create_dir_all(dir)?;
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, bincode::serialize(self).map_err(std::io::Error::other)?)?;
-        std::fs::rename(&tmp, &path)
+        bytefield_vfs::fs::write(Self::cache_path(world, &self.params, dir), bincode::serialize(self).map_err(std::io::Error::other)?)
     }
 
     /// Where [`NavMesh::load_or_build`] keeps this level's mesh.
@@ -584,10 +581,11 @@ impl NavMesh {
     /// and a soldier falls there without meeting a wall; one link per pair of polygons, from the first such spot along the
     /// edge.
     fn drops(&mut self, world: &World) {
+        let boxes = self.boxes();
         let mut links = Vec::new();
         let mut seen = std::collections::BTreeSet::new();
         for p in 0..self.polys.len() as u32 {
-            for (e, found) in self.drops_from(world, p) {
+            for (e, found) in self.drops_among(world, p, &boxes) {
                 if let Ok((r, l)) = found
                     && seen.insert((p, r))
                 {
@@ -601,6 +599,12 @@ impl NavMesh {
     /// The drops off polygon `p`'s open edges, spot by spot along them ([`NavMesh::drops`]): the spot on the edge and the
     /// floor it lands on (polygon, point), or why there is none.
     pub fn drops_from(&self, world: &World, p: u32) -> Vec<([f32; 3], Result<(u32, [f32; 3]), &'static str>)> {
+        self.drops_among(world, p, &self.boxes())
+    }
+
+    fn drops_among(&self, world: &World, p: u32, boxes: &[[f32; 4]]) -> Vec<([f32; 3], Result<(u32, [f32; 3]), &'static str>)> {
+        // (a polygon whose extent is further than this across is out of [`DROP_REACH`], whatever the rounding)
+        const FAR: f32 = DROP_REACH + 0.05;
         let climb = self.params.climb + self.params.ch;
         let tm = self.tile_m();
         let side = self.side as i32;
@@ -634,7 +638,8 @@ impl NavMesh {
                     for tx in tile(at[0] - 1.0)..=tile(at[0] + 1.0) {
                         let t = (tz * side + tx) as usize;
                         for r in self.tile_first[t]..self.tile_first[t + 1] {
-                            if r == p {
+                            let b = boxes[r as usize];
+                            if r == p || at[0] < b[0] - FAR || at[0] > b[2] + FAR || at[1] < b[1] - FAR || at[1] > b[3] + FAR {
                                 continue;
                             }
                             let l = self.closest_on(r, at[0], at[1]);
@@ -990,12 +995,18 @@ impl NavMesh {
 
     /// The point of polygon `p` nearest to (x, z) across, with the polygon's height there.
     pub fn closest_on(&self, p: u32, x: f32, z: f32) -> [f32; 3] {
-        let v: Vec<[f32; 3]> = self.poly_verts(p).collect();
-        let n = v.len();
+        // (six corners at most: `build::build_tile`)
+        let mut v = [[0.0f32; 3]; 8];
+        let mut n = 0;
+        for c in self.poly_verts(p) {
+            v[n] = c;
+            n += 1;
+        }
+        let v = &v[..n];
         let side = |a: [f32; 3], b: [f32; 3]| (b[0] - a[0]) * (z - a[2]) - (b[2] - a[2]) * (x - a[0]);
-        let s: Vec<f32> = (0..n).map(|k| side(v[k], v[(k + 1) % n])).collect();
-        if s.iter().all(|&d| d >= 0.0) || s.iter().all(|&d| d <= 0.0) {
-            return [x, self.height_in(p, &v, x, z), z];
+        let s = |k: usize| side(v[k], v[(k + 1) % n]);
+        if (0..n).all(|k| s(k) >= 0.0) || (0..n).all(|k| s(k) <= 0.0) {
+            return [x, self.height_in(p, v, x, z), z];
         }
         let mut best = (f32::MAX, v[0]);
         for k in 0..n {
