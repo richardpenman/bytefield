@@ -264,14 +264,14 @@ impl Ensemble {
 /// distance (`attack_run`). A fighter sent after an enemy aircraft ([`engage`]) goes after it first.
 fn pass(p: &mut Pilot, command: &Command, v: &BotView) {
     let Some(i) = v.me.inside.as_ref().filter(|i| i.seat == 0 && i.class.flies()) else { return };
-    let Some(tg) = command.air_pass else { return };
+    let Some((tg, structure)) = command.air_pass else { return };
     // (a fighter sent after an enemy aircraft goes after it first)
     if matches!(p.flight, Some(FlightOrder { end: FlightEnd::Engage { .. }, .. })) {
         return;
     }
     p.imposed_goal = Some([tg[0], tg[2]]);
     if i.class == VehicleClass::Plane {
-        p.flight = Some(FlightOrder { to: tg, end: FlightEnd::Pass { target: tg, weapon: None }, hold: false });
+        p.flight = Some(FlightOrder { to: tg, end: FlightEnd::Pass { target: tg, structure, weapon: None }, hold: false });
     }
 }
 
@@ -303,7 +303,8 @@ pub struct Command {
     /// at the controls of a plane or helicopter, the enemy the side has reported and which it heads for
     pub air_target: Option<[f32; 3]>,
     /// B23: the target of its attack runs, if it flies with bombs or rockets ([`super::team::Team::air_pass`])
-    pub air_pass: Option<[f32; 3]>,
+    /// and whether it is a structure
+    pub air_pass: Option<([f32; 3], bool)>,
     /// B26: at the controls of a fighter in flight, the enemy aircraft the side sends it after (who flies it and where it was last
     /// reported), and the enemy pilots its mates are already after (`usize::MAX`, a gap)
     pub air_engage: Option<(usize, [f32; 3])>,
@@ -400,7 +401,7 @@ impl Command {
     }
 
     /// With the target of whoever flies.
-    pub fn with_air_pass(mut self, b: Option<[f32; 3]>) -> Command {
+    pub fn with_air_pass(mut self, b: Option<([f32; 3], bool)>) -> Command {
         self.air_pass = b;
         self
     }

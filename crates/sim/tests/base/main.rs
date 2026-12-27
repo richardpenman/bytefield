@@ -26,4 +26,5 @@ mod walker_mesh;
 mod sonar;
 mod spawn_groups_only_for;
 mod spawner_teams;
+mod strongholds;
 mod vehicle_class;

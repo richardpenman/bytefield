@@ -612,6 +612,11 @@ impl<'s> BotView<'s, '_> {
         })
     }
 
+    /// [`crate::Sim::strongholds`]: the map shows them.
+    pub fn strongholds(&self) -> Vec<(usize, [f32; 3], u32)> {
+        self.sim.strongholds()
+    }
+
     /// The vehicles in the world.
     pub fn vehicles(&self) -> Vec<VehicleSeen> {
         (0..self.sim.vehicles.len()).filter_map(|j| self.vehicle(j)).collect()

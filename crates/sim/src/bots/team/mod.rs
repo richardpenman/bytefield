@@ -374,6 +374,8 @@ pub struct Team {
     held: BTreeMap<usize, usize>,
     /// `bots:regroup-way`: the point each held squad (by leader) waits at
     held_at: BTreeMap<usize, [f32; 3]>,
+    /// the enemy stronghold each pilot with bombs is after ([`Team::air_pass_or_stronghold`]), until it falls
+    bombing: BTreeMap<usize, usize>,
     /// `bots:steal-flank`: the vehicles the side saw an enemy in, and when last
     enemy_driven: BTreeMap<usize, f64>,
     /// `bots:cover-flank`: what each bot said on its last tick: when, whether it was at its firing spot, and the flag and point of the
@@ -575,6 +577,18 @@ impl Team {
         let chosen = (p.player, p.pos);
         self.engaged.insert(me, (chosen.0, t));
         Some(chosen)
+    }
+
+    /// The target of a pilot with bombs or rockets: of the enemy's `strongholds` ([`crate::bot_api::BotView::strongholds`]) the nearest,
+    /// kept until it falls and shared, before any report: they win the round, and the map shows them. With none, [`Team::air_pass`]'s.
+    /// And whether it is a stronghold.
+    pub fn air_pass_or_stronghold(&mut self, t: f64, me: usize, pos: [f32; 3], strongholds: &[(usize, [f32; 3])], taking: &[[f32; 3]], surface: impl Fn([f32; 3]) -> Option<bool>) -> Option<([f32; 3], bool)> {
+        if let Some(s) = strongholds.iter().find(|s| self.bombing.get(&me) == Some(&s.0)).or_else(|| strongholds.iter().min_by(|a, b| flat(a.1, pos).total_cmp(&flat(b.1, pos)).then(a.0.cmp(&b.0)))) {
+            self.bombing.insert(me, s.0);
+            return Some((s.1, true));
+        }
+        self.bombing.remove(&me);
+        self.air_pass(t, me, pos, taking, surface).map(|p| (p.1, false))
     }
 
     /// B23: the target of the attack runs of the pilot `me`, at `pos`, in an aircraft with bombs or rockets: an enemy vehicle on land

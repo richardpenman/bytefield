@@ -13,7 +13,7 @@
 //! v0: the layers exist, with their contracts, but decide nothing; the individual plays exactly like the plain bot
 //! (its body is the same), so the same seed gives the same round.
 /// The bots' version (see the module's docs).
-pub const VERSION: &str = "1.25.0";
+pub const VERSION: &str = "1.25.1";
 
 pub mod body;
 pub mod flags;
@@ -152,13 +152,14 @@ impl Mind for Bots {
                 if let Some(j) = lock {
                     e.air_locked(v.time, v.me.player, j);
                 }
-                let taking: Vec<[f32; 3]> = v.flags().iter().filter(|f| f.team == v.me.team && f.contested).map(|f| f.pos).collect();
-                (e.engage(v.time, v.me.player, v.me.pos, &taking), e.air_taken(v.me.player))
+                let protected: Vec<[f32; 3]> = v.flags().iter().filter(|f| f.team == v.me.team && f.contested).map(|f| f.pos).chain(v.strongholds().into_iter().filter(|s| s.2 == v.me.team).map(|s| s.1)).collect();
+                (e.engage(v.time, v.me.player, v.me.pos, &protected), e.air_taken(v.me.player))
             });
-            // B23: a pilot with bombs or rockets is given the target of its attack runs
+            // B23: a pilot with bombs or rockets is given the target of its attack runs: the enemy's strongholds first
             let pass = v.me.inside.as_ref().filter(|i| e.parts.pass && i.seat == 0 && i.class.flies() && body::pilot::Pilot::ordnance(i)).and_then(|i| {
                 let taking: Vec<[f32; 3]> = v.flags().iter().filter(|f| f.team == v.me.team && f.contested).map(|f| f.pos).collect();
-                e.air_pass(v.time, v.me.player, i.pos, &taking, |p| {
+                let strongholds: Vec<_> = v.strongholds().into_iter().filter(|s| s.2 != v.me.team).map(|s| (s.0, s.1)).collect();
+                e.air_pass_or_stronghold(v.time, v.me.player, i.pos, &strongholds, &taking, |p| {
                     // (a ship's centre is well above the water: a carrier's, some 15 m)
                     let g = v.ground(p[0], p[2]);
                     let afloat = g.is_none_or(|g| g < v.water());
@@ -204,7 +205,7 @@ impl Mind for Bots {
             }
             self.answering = calls;
             self.causes = self.causes_now(v, &order, outside > 0 && !e.urgent(v.me.player));
-            Command::new(order, e.urgent(v.me.player), outside, e.accompanied(v.me.player)).with_leg_vehicle(e.leg_vehicle(v.me.player)).with_wing_vehicle(e.wing_vehicle(v.me.player)).with_leg_landing(e.leg_landing(v.me.player)).with_leg_drop(e.leg_drop(v.me.player)).with_calls(calls.0, calls.1).with_person_call(calls.0.is_some_and(|j| !e.is_bot(j))).with_trades(medics, engineers).with_dangers(e.dangers(v.time)).with_flank(e.flank(v.me.player, v.time)).with_habit(if self.individual.streetwise().is_some() { self.habit(v, &e) } else { None }).with_mines_at(e.mines_at.filter(|_| self.individual.streetwise().is_some())).with_busy(if self.individual.streetwise().is_some() || self.individual.opportunist_all_on() { e.busy(v.me.player, v.time) } else { [usize::MAX; 8] }).with_cover(self.individual.cover_flank_on() && e.covered(v.me.player, v.time), if self.individual.cover_flank_on() { e.cover_for(v.me.player, v.time) } else { None }).with_enemy_vehicles(if self.individual.steal_flank_on() { e.enemy_vehicles(v.time) } else { [usize::MAX; 8] }).with_reserved(e.reserved(v.me.player)).with_escort(v.me.inside.as_ref().filter(|i| i.seat == 0 && matches!(i.class, VehicleClass::Tank | VehicleClass::Walker)).and_then(|i| e.escort(v.me.player, i.pos, &v.others()))).with_air_engage(air.and_then(|a| a.0), air.map_or([usize::MAX; 6], |a| a.1)).with_air_pass(pass.map(|p| p.1)).with_air_target(v.me.inside.as_ref().filter(|i| i.seat == 0 && i.class.flies()).and_then(|i| e.air_target2(v.time, i.pos, |p| v.ground(p[0], p[2]).is_some_and(|g| g > v.water() && p[1] - g < 8.0))))
+            Command::new(order, e.urgent(v.me.player), outside, e.accompanied(v.me.player)).with_leg_vehicle(e.leg_vehicle(v.me.player)).with_wing_vehicle(e.wing_vehicle(v.me.player)).with_leg_landing(e.leg_landing(v.me.player)).with_leg_drop(e.leg_drop(v.me.player)).with_calls(calls.0, calls.1).with_person_call(calls.0.is_some_and(|j| !e.is_bot(j))).with_trades(medics, engineers).with_dangers(e.dangers(v.time)).with_flank(e.flank(v.me.player, v.time)).with_habit(if self.individual.streetwise().is_some() { self.habit(v, &e) } else { None }).with_mines_at(e.mines_at.filter(|_| self.individual.streetwise().is_some())).with_busy(if self.individual.streetwise().is_some() || self.individual.opportunist_all_on() { e.busy(v.me.player, v.time) } else { [usize::MAX; 8] }).with_cover(self.individual.cover_flank_on() && e.covered(v.me.player, v.time), if self.individual.cover_flank_on() { e.cover_for(v.me.player, v.time) } else { None }).with_enemy_vehicles(if self.individual.steal_flank_on() { e.enemy_vehicles(v.time) } else { [usize::MAX; 8] }).with_reserved(e.reserved(v.me.player)).with_escort(v.me.inside.as_ref().filter(|i| i.seat == 0 && matches!(i.class, VehicleClass::Tank | VehicleClass::Walker)).and_then(|i| e.escort(v.me.player, i.pos, &v.others()))).with_air_engage(air.and_then(|a| a.0), air.map_or([usize::MAX; 6], |a| a.1)).with_air_pass(pass).with_air_target(v.me.inside.as_ref().filter(|i| i.seat == 0 && i.class.flies()).and_then(|i| e.air_target2(v.time, i.pos, |p| v.ground(p[0], p[2]).is_some_and(|g| g > v.water() && p[1] - g < 8.0))))
         };
         let axes = self.individual.think(v, &command);
         self.waits = if at_rally { Some(crate::bot_api::Wait::Rally) } else { self.individual.waits() };

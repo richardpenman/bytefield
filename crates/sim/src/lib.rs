@@ -1260,6 +1260,21 @@ impl<'w> Sim<'w> {
         vs
     }
 
+    /// The structures that hold a team's spawn points and can be destroyed (Battle_of_Britain's factory and radar towers), still
+    /// standing: which, where, and whose. With them all gone that team can spawn no more, and loses.
+    pub fn strongholds(&self) -> Vec<(usize, [f32; 3], u32)> {
+        let Some(c) = self.modes.conquest.as_ref() else { return Vec::new() };
+        let mut out = std::collections::BTreeMap::new();
+        for g in c.groups.values().filter(|g| g.team > 0) {
+            for k in g.spawns.iter().filter_map(|s| s.on.map(|o| o.0)) {
+                if self.vehicles.get(k).is_some_and(|v| v.fixed && v.in_world() && v.armor.as_ref().is_some_and(|a| a.hp > 0.0)) {
+                    out.insert(k, (self.vehicles[k].craft.body.pos, g.team as u32));
+                }
+            }
+        }
+        out.into_iter().map(|(k, (p, t))| (k, p, t)).collect()
+    }
+
     /// The spawn points vehicles carry (a carrier's, a landing craft's; their groups are the
     /// global ones of `GlobalSpawnGroups.con`): a new vehicle's go in their groups, a gone or
     /// destroyed one's out, and the rest go where their vehicle is.

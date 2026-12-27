@@ -11,11 +11,11 @@ impl Pilot {
             return;
         }
         // B23: an attack run: pulling away (straight, climbing) or coming in on the target (what it aims at is fixed for the run)
-        let pass = if let Some(FlightOrder { end: FlightEnd::Pass { target, .. }, .. }) = self.flight { Some(target) } else { self.run = None; None };
+        let pass = if let Some(FlightOrder { end: FlightEnd::Pass { target, structure, .. }, .. }) = self.flight { Some((target, structure)) } else { self.run = None; None };
         let bombs = pass.is_some() && i.alt_fire == AltFire::Drops;
         let mut meta = self.air_goal(v, rng, a.pos, a.f);
         let forced = match pass {
-            Some(tg) => self.attack_run(v, a, others, tg, bombs, &mut meta, player),
+            Some((tg, structure)) => self.attack_run(v, a, others, tg, structure, bombs, &mut meta, player),
             None => None,
         };
         let in_run = matches!(self.run, Some(Run { phase: RunPhase::In, .. }));
@@ -54,10 +54,10 @@ impl Pilot {
 
     /// B23: the attack run on `tg` in course: where it heads (`meta`) and what it aims at, which rules over what it sees (`Some`).
     #[allow(clippy::too_many_arguments)]
-    fn attack_run(&mut self, v: &BotView, a: &Attitude, others: &[Other], tg: [f32; 3], bombs: bool, meta: &mut [f32; 2], player: usize) -> Option<Option<Target>> {
+    fn attack_run(&mut self, v: &BotView, a: &Attitude, others: &[Other], tg: [f32; 3], structure: bool, bombs: bool, meta: &mut [f32; 2], player: usize) -> Option<Option<Target>> {
         let Attitude { pos, vel, s, f, h, .. } = *a;
         let forced;
-        let aim = others.iter().filter(|o| o.team != v.me.team && flat(o.pos, [tg[0], tg[2]]) < PASS_FIND_M).min_by(|a, b| (!a.in_vehicle).cmp(&!b.in_vehicle).then(flat(a.pos, [tg[0], tg[2]]).total_cmp(&flat(b.pos, [tg[0], tg[2]]))));
+        let aim = others.iter().filter(|o| !structure && o.team != v.me.team && flat(o.pos, [tg[0], tg[2]]) < PASS_FIND_M).min_by(|a, b| (!a.in_vehicle).cmp(&!b.in_vehicle).then(flat(a.pos, [tg[0], tg[2]]).total_cmp(&flat(b.pos, [tg[0], tg[2]]))));
         let at = aim.map_or(tg, |o| o.pos);
         let d = flat(pos, [at[0], at[2]]);
         let ahead_deg = angle_between(f, [at[0] - pos[0], at[2] - pos[2]]);

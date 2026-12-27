@@ -103,6 +103,21 @@ fn b23_the_attack_pilots_share_out_the_targets() {
     assert_eq!(e.air_pass(40.0, 1, here, &[], surface), None, "old reports");
 }
 
+/// The enemy's strongholds go before any report, the nearest one, kept until it falls and shared; with none left, the reports.
+#[test]
+fn the_bombers_go_for_the_strongholds_first() {
+    let mut e = Team::default();
+    let surface = |p: [f32; 3]| (p[1] < 50.0).then_some(false);
+    e.reports = vec![Report { t: 9.0, player: 40, pos: [300.0, 0.0, 0.0], vehicle: true }];
+    let (factory, tower) = ((7, [1500.0, 100.0, 0.0]), (8, [900.0, 100.0, 0.0]));
+    let mut ask = |me: usize, x: f32, s: &[(usize, [f32; 3])]| e.air_pass_or_stronghold(10.0, me, [x, 150.0, 0.0], s, &[], surface);
+    assert_eq!(ask(1, 0.0, &[factory, tower]), Some((tower.1, true)), "the nearest, before the tank");
+    assert_eq!(ask(1, 1600.0, &[factory, tower]), Some((tower.1, true)), "it keeps it while it turns past the other");
+    assert_eq!(ask(2, 0.0, &[factory, tower]), Some((tower.1, true)), "shared");
+    assert_eq!(ask(1, 0.0, &[factory]), Some((factory.1, true)), "the tower is down");
+    assert_eq!(ask(1, 0.0, &[]), Some(([300.0, 0.0, 0.0], false)), "none left: the reports");
+}
+
 /// B23: an idle follower near a free plane of the side is sent to fly it; not the leader, not more than the share, and not one on
 /// land to a plane on a ship's deck.
 #[test]

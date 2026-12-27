@@ -268,8 +268,9 @@ pub enum FlightEnd {
     Over,
     /// lands at the point (an aircraft that holds still in the air: [`crate::bot_api::VehicleClass::hovers`])
     Land,
-    /// an attack run on a target fixed for the whole run, with that weapon if given
-    Pass { target: [f32; 3], weapon: Option<usize> },
+    /// an attack run on a target fixed for the whole run, with that weapon if given; `structure`: the target is one, that spot and
+    /// not whoever is near it
+    Pass { target: [f32; 3], structure: bool, weapon: Option<usize> },
     /// goes after that player's aircraft until it is down, lost or out of reach ([`super::dogfight::Lock`]); `to` is where it was
     /// reported
     Engage { player: usize },
