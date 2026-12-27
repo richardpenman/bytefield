@@ -7,7 +7,7 @@ set -euo pipefail
 web=$(cd "$1" && pwd) repo="$2"
 dir=$(mktemp -d); trap 'rm -rf "${dir:?}"' EXIT
 cd "$web"
-for f in index.html folder.js keep.js sound.js mouse.js bytefield.js bytefield_bg.wasm bytefield-webgpu.js bytefield-webgpu_bg.wasm \
+for f in index.html folder.js keep.js game.js sound.js mouse.js bytefield.js bytefield_bg.wasm bytefield-webgpu.js bytefield-webgpu_bg.wasm \
          LICENSE NOTICE CREDITS.md THIRD_PARTY.md fonts/DejaVuSans.ttf fonts/DejaVuSansMono.ttf fonts/LICENSE; do
   [ -f "$f" ] || { echo "missing: $f" >&2; exit 1; }
   mkdir -p "$dir/$(dirname "$f")"; cp "$f" "$dir/$f"
