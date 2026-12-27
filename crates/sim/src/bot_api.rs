@@ -433,7 +433,10 @@ pub struct VehicleSeen {
     pub pos: [f32; 3],
     /// its team, 0: nobody's
     pub team: u32,
+    /// nobody at the wheel, and it may be taken (not [`Self::kept`])
     pub driver_free: bool,
+    /// an aircraft with nobody at the stick, left for the person on foot by it ([`crate::Sim::kept_for_people`])
+    pub kept: bool,
     pub seats: usize,
     /// hit points, from 0 to 1
     pub health: f32,
@@ -623,20 +626,22 @@ impl<'s> BotView<'s, '_> {
         let s = self.sim;
         let v = s.vehicles.get(j).filter(|v| v.in_world() && !v.has_soldier_contact() && !v.entry.seats.is_empty())?;
         let class = VehicleClass::of(v);
+        let kept = class.flies() && v.entry.driver.is_none() && s.kept_for_people().contains(&j);
         Some(VehicleSeen {
             vehicle: j,
             template: v.template.clone(),
             class,
             pos: v.craft.body.pos,
             team: v.team,
-            driver_free: v.entry.driver.is_none(),
+            driver_free: v.entry.driver.is_none() && !kept,
+            kept,
             seats: v.entry.seats.len(),
             health: v.armor.as_ref().map_or(1.0, |a| if a.max_hp > 0.0 { (a.hp / a.max_hp).clamp(0.0, 1.0) } else { 1.0 }),
             floats: matches!(class, VehicleClass::Plane | VehicleClass::Airship) && VehicleClass::floats(v),
             radius: v.radius,
             free_to_ride: s.free_to_ride(j),
             fixed: v.fixed,
-            free_seats: v.entry.seats.iter().enumerate().filter(|(n, seat)| !seat.entries.is_empty() && v.entry.occupants.get(*n).is_none_or(|o| o.is_none())).map(|(n, _)| n).collect(),
+            free_seats: v.entry.seats.iter().enumerate().filter(|(n, seat)| !seat.entries.is_empty() && v.entry.occupants.get(*n).is_none_or(|o| o.is_none()) && !(kept && *n == 0)).map(|(n, _)| n).collect(),
         })
     }
 

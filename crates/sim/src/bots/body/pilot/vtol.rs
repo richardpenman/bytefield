@@ -104,7 +104,7 @@ impl Pilot {
                         let a = [o.pos[0] - pos[0], o.pos[2] - pos[2]];
                         let (t, w, r) = (a[0] * dir[0] + a[1] * dir[1], (a[0] * side[0] + a[1] * side[1]).abs(), o.radius.min(15.0));
                         // (of two crafts in each other's way, the one with the higher number waits)
-                        o.vehicle < i.vehicle && !o.driver_free && !o.fixed && o.class.flies() && t > -r && t < 10.0 + r && w < span + r && (o.pos[1] - pos[1]).abs() < 6.0 + r
+                        o.vehicle < i.vehicle && !o.driver_free && !o.kept && !o.fixed && o.class.flies() && t > -r && t < 10.0 + r && w < span + r && (o.pos[1] - pos[1]).abs() < 6.0 + r
                     });
                     next.blocked_since = if in_the_way { st.blocked_since.or(Some(v.time)) } else { None };
                     if in_the_way {

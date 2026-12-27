@@ -80,6 +80,9 @@ impl Default for TeamKills {
     }
 }
 
+/// How near a person on foot is to the aircraft the bots leave for him, m: about half a carrier's deck, or an airfield's row.
+pub const KEEP_M: f32 = 150.0;
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Player {
     /// its name (`getName`): a bot's, [`crate::Sim::random_name_for_team`]; empty, none given
@@ -327,9 +330,35 @@ impl crate::Sim<'_> {
         }
         if (sp.ai_enter_on_spawn && ai) || sp.enter_on_spawn {
             let r = if ai { 15.0 } else { 5.0 };
-            return self.entry_point_near(sp.pos, team, r, false).is_some();
+            return self.entry_point_near(sp.pos, team, r, false, &self.kept_from(ai)).is_some();
         }
         true
+    }
+
+    /// The aircraft the bots leave for the people: for each person on foot, the nearest within [`KEEP_M`] with nobody at the stick, not
+    /// the enemy's. Ours: with the original's rule alone a bot spawns at the stick of a carrier's plane as soon as there is one
+    /// (`setAIEnterOnSpawn`), and a person, who has to walk to it, never gets any.
+    pub fn kept_for_people(&self) -> Vec<usize> {
+        let mut kept = Vec::new();
+        for p in self.players.iter().filter(|p| !p.ai && p.alive) {
+            let Some(s) = p.soldier.and_then(|i| self.vehicles.get(i)).filter(|s| !s.removed && s.entry.inside.is_none()) else { continue };
+            let at = s.craft.body.pos;
+            let nearest = self
+                .vehicles
+                .iter()
+                .enumerate()
+                .filter(|(j, v)| v.in_world() && v.entry.driver.is_none() && !v.entry.seats.is_empty() && (v.team == 0 || v.team == p.team) && !kept.contains(j))
+                .map(|(j, v)| (j, v, (0..3).map(|n| (v.craft.body.pos[n] - at[n]).powi(2)).sum::<f32>()))
+                .filter(|(_, v, d)| *d < KEEP_M * KEEP_M && !v.armor.as_ref().is_some_and(|a| a.destroyed || a.hp <= 0.0) && crate::bot_api::VehicleClass::of(v).flies())
+                .min_by(|a, b| a.2.total_cmp(&b.2));
+            kept.extend(nearest.map(|n| n.0));
+        }
+        kept
+    }
+
+    /// [`Self::kept_for_people`] for a bot; a person may take any.
+    pub(crate) fn kept_from(&self, ai: bool) -> Vec<usize> {
+        if ai { self.kept_for_people() } else { Vec::new() }
     }
 
     /// What a person chose for its next spawn (the screen when dead): a spawn group (None: the

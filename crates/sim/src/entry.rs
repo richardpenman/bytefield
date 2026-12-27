@@ -506,7 +506,7 @@ impl crate::Sim<'_> {
     /// the same place: the Kübelwagen).
     pub fn find_entry(&self, soldier: usize) -> Option<(usize, usize)> {
         let s = &self.vehicles[soldier];
-        self.entry_point_near(s.craft.body.pos, s.team, SEARCH_RADIUS, true)
+        self.entry_point_near(s.craft.body.pos, s.team, SEARCH_RADIUS, true, &[])
     }
 
     /// `toggleEntryPoint`'s branch for a bot (`validateBFEntryPoint(object, soldier,
@@ -531,15 +531,15 @@ impl crate::Sim<'_> {
     /// `BFfindEntryPoint(at, r, team, by_radius)`: as above, at a point, within `r` (as the
     /// function: the distance against `r²`). Without `by_radius` (a spawn point's
     /// `getObjectToEnter`, a bot's `toggleEntryPoint` on spawning) the distance is held under `r`
-    /// instead of under each entry point's `setEntryRadius`.
-    pub(crate) fn entry_point_near(&self, at: V3, team: u32, r: f32, by_radius: bool) -> Option<(usize, usize)> {
+    /// instead of under each entry point's `setEntryRadius`. The driver's seat of the `kept` ones is as if taken.
+    pub(crate) fn entry_point_near(&self, at: V3, team: u32, r: f32, by_radius: bool, kept: &[usize]) -> Option<(usize, usize)> {
         let mut best: Option<(f32, usize, usize)> = None;
         for (k, v) in self.vehicles.iter().enumerate() {
             if !v.in_world() || v.armor.as_ref().is_some_and(|a| a.destroyed) || (v.team != 0 && v.team != team) {
                 continue;
             }
             for (j, seat) in v.entry.seats.iter().enumerate() {
-                if v.entry.occupants[j].is_some() {
+                if v.entry.occupants[j].is_some() || (j == 0 && kept.contains(&k)) {
                     continue;
                 }
                 for e in &seat.entries {
@@ -563,7 +563,7 @@ impl crate::Sim<'_> {
     pub(crate) fn enter_nearest(&mut self, soldier: usize, ai: bool) {
         let found = if ai {
             let s = &self.vehicles[soldier];
-            self.entry_point_near(s.craft.body.pos, s.team, BOT_ENTRY_RADIUS, false)
+            self.entry_point_near(s.craft.body.pos, s.team, BOT_ENTRY_RADIUS, false, &self.kept_from(true))
         } else {
             self.find_entry(soldier)
         };
