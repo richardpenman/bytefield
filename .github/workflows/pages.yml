@@ -116,7 +116,8 @@ jobs:
         include:
           - { os: ubuntu-latest, system: linux }
           - { os: windows-latest, system: windows }
-          - { os: macos-latest, system: macos }
+          # (an Intel one, which builds for both: twice GitHub had no Apple silicon one free, and gave the job up after 15 minutes)
+          - { os: macos-15-intel, system: macos }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     permissions:
