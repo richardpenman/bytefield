@@ -13,7 +13,7 @@
 //! v0: the layers exist, with their contracts, but decide nothing; the individual plays exactly like the plain bot
 //! (its body is the same), so the same seed gives the same round.
 /// The bots' version (see the module's docs).
-pub const VERSION: &str = "1.25.0";
+pub const VERSION: &str = "1.25.1";
 
 pub mod body;
 pub mod flags;

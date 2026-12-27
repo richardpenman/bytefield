@@ -910,7 +910,9 @@ impl<'w> crate::Sim<'w> {
         vec![
             (crate::soldier::axis::YAW, 0.0),
             (crate::soldier::axis::THROTTLE, if near || yaw.abs() > 60.0 { 0.0 } else if d2t < 25.0 { 0.5 } else { 1.0 }),
-            (crate::soldier::axis::MOUSE_X, (yaw / TURN).clamp(-10.0, 10.0)),
+            // (a part of the error a step, as the bots' other turns: the view turns twice as far for a unit as [`TURN`] says, and asking for
+            // it all it overshot by as much again, and swung from side to side on the spot)
+            (crate::soldier::axis::MOUSE_X, (crate::bots::body::TURN * yaw / TURN).clamp(-10.0, 10.0)),
             (crate::soldier::axis::MOUSE_Y, 0.0),
             (crate::soldier::axis::FIRE, 0.0),
             (crate::soldier::axis::ACTION, 0.0),
