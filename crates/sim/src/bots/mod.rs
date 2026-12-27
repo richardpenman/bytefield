@@ -13,7 +13,7 @@
 //! v0: the layers exist, with their contracts, but decide nothing; the individual plays exactly like the plain bot
 //! (its body is the same), so the same seed gives the same round.
 /// The bots' version (see the module's docs).
-pub const VERSION: &str = "1.24.0";
+pub const VERSION: &str = "1.25.0";
 
 pub mod body;
 pub mod flags;
@@ -436,7 +436,7 @@ pub fn maker_with(map: &str, seed: u64, maps: Arc<Maps>) -> MindMaker {
 /// `no-squad` (assignment without squads or shared vehicles), `no-spawn` (spawns wherever it comes, with its kit), `no-heli`
 /// (flies only with no way by land, not also when the flight is much faster; `with-heli` is the default), `no-reach` (also attacks the flags that cannot be taken on foot), `no-wing` (no pilots sent to the side's fighting aircraft), `no-pass` (no attack runs on a target given by the side), and of the
 /// individual `no-line` (fires even if a wall hides the target), `no-weapon` (does not choose the weapon by target), `no-flank`
-/// (enters where its mates have fallen), `no-escort` (the tank does not wait for its escort on foot), `no-hearing` (does not turn to the shots it hears), `no-fixed` (does not take a fixed gun for an enemy in reach), `no-drive` (drives as the plain bot: a car stops to turn and brakes for any mate ahead), `no-body` (from the air sees only an enemy's chest, as on its own), `no-prone-fight` (does not lie down to fight
+/// (enters where its mates have fallen), `no-escort` (the tank does not wait for its escort on foot), `no-hearing` (does not turn to the shots it hears), `no-fixed` (does not take a fixed gun for an enemy in reach), `no-drive` (drives as the plain bot: a car stops to turn and brakes for any mate ahead), `no-sea` (a boat steers straight at where it goes, whatever land is in between), `no-body` (from the air sees only an enemy's chest, as on its own), `no-prone-fight` (does not lie down to fight
 /// an enemy far, as up to 1.18.0, [`life::FightTweaks`]); or with another difficulty: `rookie`, `normal`, `veteran`; or with a team-head lever
 /// forced, `key=value` ([`Levers::force`]: `size=5`, `guard=0`, `targets=1`...), over whatever the map type calls for; or a named
 /// parameter, `key=value` too ([`params::BotParams`]: `rally_m=140`), over the layers. Experimental, off by
@@ -535,6 +535,7 @@ fn parse_variant(sin: &[&str], level: &str) -> (Parts, Settings, Vec<(String, f3
             "no-hearing" => a.heard = false,
             "no-fixed" => a.fixed = false,
             "no-drive" => a.gear = false,
+            "no-sea" => a.sea = false,
             "no-body" => a.body = false,
             "no-dogfight" => a.dogfight = false,
             "no-vtol" => a.vtol = false,

@@ -18,7 +18,7 @@ use crate::bots::body::{Maps, MapProfile};
 use crate::bot_api::{BotView, Mind, MindMaker, VehicleClass};
 use crate::entry::USE;
 use crate::soldier::axis;
-use crate::bots::body::{driver, pilot, rng, sailor, sapper, shooter, trade, walker, weapons};
+use crate::bots::body::{driver, pilot, rng, sailor, sea, sapper, shooter, trade, walker, weapons};
 use crate::bots::body::*;
 use walker::Walker;
 use driver::{STUCK, Driver};
@@ -398,6 +398,9 @@ impl Bot {
     /// Its hands on the wheel (bots: [`Driver::drive_fine`]).
     pub fn maps(&self) -> &Arc<Maps> {
         &self.maps
+    }
+    pub fn sailor_mut(&mut self) -> &mut Sailor {
+        &mut self.sailor
     }
     pub fn driver_mut(&mut self) -> &mut Driver {
         &mut self.driver
@@ -989,11 +992,14 @@ impl Bot {
             return axes;
         }
         if self.sailor.boat {
-            let low = match self.sailor.arrive(v, &inside, seen.as_ref(), &mut axes, &mut self.driver.vetoed) {
+            let goal = if inside.seat == 0 { self.destination(v).map(|d| d.1) } else { None };
+            let course = goal.filter(|_| self.sailor.sea).and_then(|to| self.maps.sea(v, seen.as_ref().is_some_and(|c| c.radius > sailor::BIG_SHIP_RADIUS)).course([inside.pos[0], inside.pos[2]], [to[0], to[2]]));
+            let low = match self.sailor.arrive(v, &inside, seen.as_ref(), course.as_ref(), &mut axes, &mut self.driver.vetoed) {
                 Arrival::Low => true,
                 Arrival::Fin => false,
                 Arrival::Follows(shore) => {
-                    if let Some((_, centre, _)) = self.destination(v)
+                    // (at the end of the way over the water, straight at the goal: onto the beach)
+                    if let Some(centre) = course.filter(|c| c.left_m > sea::CELL_M).map(|c| [c.next[0], 0.0, c.next[1]]).or(goal)
                         && !shore
                     {
                         self.sailor.timon(v, &inside, &mut axes, centre, &mut self.walker);

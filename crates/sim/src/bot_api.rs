@@ -438,6 +438,7 @@ pub struct VehicleSeen {
     /// an aircraft with nobody at the stick, left for the person on foot by it ([`crate::Sim::kept_for_people`])
     pub kept: bool,
     pub seats: usize,
+    pub velocity: [f32; 3],
     /// hit points, from 0 to 1
     pub health: f32,
     /// its size: from its centre, m
@@ -636,6 +637,7 @@ impl<'s> BotView<'s, '_> {
             driver_free: v.entry.driver.is_none() && !kept,
             kept,
             seats: v.entry.seats.len(),
+            velocity: v.craft.body.vel,
             health: v.armor.as_ref().map_or(1.0, |a| if a.max_hp > 0.0 { (a.hp / a.max_hp).clamp(0.0, 1.0) } else { 1.0 }),
             floats: matches!(class, VehicleClass::Plane | VehicleClass::Airship) && VehicleClass::floats(v),
             radius: v.radius,
@@ -778,6 +780,18 @@ impl<'s> BotView<'s, '_> {
     /// The height of the water's surface, which anyone can see.
     pub fn water(&self) -> f32 {
         self.sim.world.level.terrain.water_level as f32
+    }
+
+    /// Which way a vehicle points on the map (x, z), as anyone who sees it can tell.
+    pub fn vehicle_heading(&self, vehicle: usize) -> Option<[f32; 2]> {
+        let f = self.sim.vehicles.get(vehicle)?.craft.body.rows[2];
+        let l = f[0].hypot(f[2]);
+        (l > 1e-3).then(|| [f[0] / l, f[2] / l])
+    }
+
+    /// The side of the level's square of terrain, m.
+    pub fn world_size(&self) -> f32 {
+        self.sim.world.level.terrain.world_size as f32
     }
 
     /// The level's pathfinding map, or the one made for it when it ships none: 1 m a pixel, not 0 for blocked.

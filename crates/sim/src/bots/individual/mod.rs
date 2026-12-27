@@ -532,6 +532,8 @@ pub struct Settings {
     pub fixed: bool,
     /// B01: the bots' driving: a car turns on the move and brakes only for a mate in its lane ([`super::body::driver::Driver::drive_fine`])
     pub gear: bool,
+    /// at the helm, a way over the water to the shore nearest the goal ([`super::body::sailor::Sailor::sea`])
+    pub sea: bool,
     /// from a plane or helicopter, sees any part of an enemy's body, not only the chest ([`crate::bot_api::BotView::body_seen`])
     pub body: bool,
     /// B26: at the controls of a plane, fights what flies ([`super::body::dogfight`])
@@ -611,7 +613,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { profile: Profile::Normal, line: true, melee_weapon: true, flanking: true, escort: true, heard: true, fixed: true, gear: true, body: true, dogfight: true, air_task: false, vtol: true, swim: true, no_way: true, jam: true, sight: true, cover_fight: false, cover_points: false, fight_tweaks: super::life::FightTweaks::DEFAULT, fps: super::body::shooter::FpsTweaks::DEFAULT, flank2: false, flank_shuffle: false, cover_flank: false, escort2: false, streetwise: false, dialogue: false, opportunist: false, opportunist_all: false, steal: false, steal_flank: false, traffic_spread: false, ambush_own: false, retreat_mate: false, ambush: false, params: crate::bots::params::BotParams::default(), label: "bots" }
+        Settings { profile: Profile::Normal, line: true, melee_weapon: true, flanking: true, escort: true, heard: true, fixed: true, gear: true, sea: true, body: true, dogfight: true, air_task: false, vtol: true, swim: true, no_way: true, jam: true, sight: true, cover_fight: false, cover_points: false, fight_tweaks: super::life::FightTweaks::DEFAULT, fps: super::body::shooter::FpsTweaks::DEFAULT, flank2: false, flank_shuffle: false, cover_flank: false, escort2: false, streetwise: false, dialogue: false, opportunist: false, opportunist_all: false, steal: false, steal_flank: false, traffic_spread: false, ambush_own: false, retreat_mate: false, ambush: false, params: crate::bots::params::BotParams::default(), label: "bots" }
     }
 }
 

@@ -8,6 +8,7 @@ mod support;
 mod air_gunner_sbd;
 mod bench_doc_example;
 mod bots_memory;
+mod carrier_takeoff;
 mod cover;
 mod exposed_gunner;
 mod kill_material;

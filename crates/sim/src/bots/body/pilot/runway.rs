@@ -1,5 +1,13 @@
 //! On the ground: the runway it picks (wherever it can run without crashing), the run and the rotation; it gives up stuck.
 use super::*;
+use super::super::dist3;
+
+/// How far `p` is along the ship at `ship` heading `d`, towards the end it runs to, and how far to the right of its middle line, m.
+pub(super) fn along_deck(ship: [f32; 3], d: [f32; 2], end: f32, p: [f32; 3]) -> (f32, f32) {
+    let (x, z) = (p[0] - ship[0], p[2] - ship[2]);
+    let d = [d[0] * end, d[1] * end];
+    (x * d[0] + z * d[1], x * d[1] - z * d[0])
+}
 
 impl Pilot {
     /// On the ground (or a deck), the run to take off. Returns whether it is advisable to jump (stuck for a while).
@@ -10,7 +18,8 @@ impl Pilot {
         // (a craft that lifts off by itself does not come here with bots: [`Pilot::vtol_takeoff`]; a run out of a hangar does not
         // work: from GC_Hoth's every way out is shut within 40-95 m at the belly's height and the run needs ~45 m to rotate)
         let eye = [pos[0], pos[1] + 2.0, pos[2]];
-        if self.runway.is_none() {
+        let again = self.short_run.is_some_and(|p| flat(p, [pos[0], pos[2]]) > RUN_LOOK_M && s < RUN_LOOK_SPEED);
+        if self.runway.is_none() || again {
             let (c, sn) = (f[2] / f[0].hypot(f[2]).max(1e-3), f[0] / f[0].hypot(f[2]).max(1e-3));
             let seen_ones = v.vehicles();
             let maps = maps.clone();
@@ -44,7 +53,21 @@ impl Pilot {
                 let wides: &[f32] = if under_cover_now { &[0.0] } else { &[0.0, -WING_SPAN, WING_SPAN] };
                 for &w in wides {
                     let a = [eye[0] + side_[0] * w, eye[1], eye[2] + side_[1] * w];
-                    if v.hidden(a, [a[0] + dir[0] * l, a[1], a[2] + dir[1] * l]) {
+                    if self.reads_run && !under_cover_now {
+                        // (along the ground: over a level line, the rise of a metre or two at the end of the Philippines' airfield was a
+                        // wall 40 m off, and the fighter swerved 30° off the strip and went over the shore too slow, every time)
+                        let (mut from, mut t) = (a, 0.0);
+                        while t < l {
+                            t += RUN_STEP_M;
+                            let (x, z) = (a[0] + dir[0] * t, a[2] + dir[1] * t);
+                            let to = [x, (Pilot::ground(v, x, z) + 2.0).max(from[1] - RUN_FALL * RUN_STEP_M), z];
+                            if to[1] - from[1] > RUN_RISE * RUN_STEP_M || v.hidden(from, to) {
+                                l = l.min((t - RUN_STEP_M).max(1.0));
+                                break;
+                            }
+                            from = to;
+                        }
+                    } else if v.hidden(a, [a[0] + dir[0] * l, a[1], a[2] + dir[1] * l]) {
                         l = l.min(40.0);
                     }
                 }
@@ -59,27 +82,85 @@ impl Pilot {
                 l
             };
             let candidates = [0.0f32, 15.0, -15.0, 30.0, -30.0, 45.0, -45.0, 60.0, -60.0, 90.0, -90.0, 120.0, -120.0, 150.0, -150.0, 180.0];
-            let mut best = (0.0f32, f32::MIN);
+            // on a ship's deck, down a lane along the ship: a plane parked askew that ran off along its own nose went over the side short of
+            // flying speed (the Hornet's SBD on Coral_sea, nose 15° off the deck's line: every one of them into the sea at the same spot,
+            // with its two aboard), and one that ran parallel to the ship from where it stands, 7 m off the middle, hit the tower
+            // (by its size, not its class: the Hornet is anchored, and what cannot sail is no `Ship` to the simulation)
+            if self.reads_run && under_cover_now {
+                self.lane = seen_ones.iter().filter(|o| !o.class.flies() && o.radius > DECK_SHIP_M && flat(o.pos, [pos[0], pos[2]]) < o.radius + DECK_PAST_M).find_map(|o| {
+                    let d = v.vehicle_heading(o.vehicle)?;
+                    let askew = angle_between(f, d).abs();
+                    let end = if askew > 90.0 { -1.0 } else { 1.0 };
+                    if askew > DECK_ASKEW && askew < 180.0 - DECK_ASKEW {
+                        return None;
+                    }
+                    // (running to the stern, the ship's left is on its right)
+                    let lane = -DECK_LANE_M * end;
+                    Some((o.vehicle, end, lane))
+                });
+            }
+            let (enough, turn_m) = if self.reads_run && !under_cover_now { (RUN_ENOUGH_M, RUN_TURN_M) } else { (RUNWAY_LENGTH, 0.0) };
+            let candidates = if again { (1..=14).map(|k| if k % 2 == 0 { -2.5 } else { 2.5 } * (k + k % 2) as f32).collect() } else { candidates.to_vec() };
+            let mut best = (candidates[0], f32::MIN);
+            if again && let Some(r) = self.runway {
+                // (the one it is on, worth a little more than it is)
+                let g = angle_between(f, r);
+                best = (g, free(g) + RUN_BETTER_M);
+            }
             for g in candidates {
                 let l = free(g);
-                if l >= RUNWAY_LENGTH {
+                if trace_air() {
+                    eprintln!("  run {g:.0}°: {l:.0} m");
+                }
+                if l >= enough {
                     best = (g, l);
                     break;
                 }
-                if l > best.1 + 1.0 {
+                if l - turn_m * g.abs() > best.1 - turn_m * best.0.abs() + 1.0 {
                     best = (g, l);
                 }
             }
+            self.short_run = (self.reads_run && !under_cover_now && best.1 < enough).then_some(pos);
             let (gs, gc) = best.0.to_radians().sin_cos();
             self.runway = Some([sn * gc + c * gs, c * gc - sn * gs]);
+            if trace_air() {
+                eprintln!("runway t={:.0} {} {} at {:?}: {:.0}° off its nose, {:.0} m free{}", v.time, v.me.player, i.template, pos.map(|x| x as i32), best.0, best.1, self.lane.map_or(String::new(), |l| format!(", down a deck's lane {:.0} m off its middle", l.2)));
+            }
+        }
+        // (the lane is the ship's, which may be under way: what it rolls at is over the deck)
+        let mut roll = s;
+        if let Some((ship, end, lane)) = self.lane
+            && let (Some(o), Some(d)) = (v.vehicle(ship), v.vehicle_heading(ship))
+        {
+            roll = dist3(vel, o.velocity);
+            // one at a time: two that started together met where their lanes came together
+            let busy = || {
+                v.vehicles().iter().any(|p| {
+                    let (t, _) = along_deck(pos, d, end, p.pos);
+                    p.class.flies() && p.vehicle != i.vehicle && !p.driver_free && !p.kept && (p.pos[1] - pos[1]).abs() < 8.0 && flat(p.pos, [o.pos[0], o.pos[2]]) < o.radius + DECK_PAST_M && (dist3(p.velocity, o.velocity) > 2.0 || t > 0.0)
+                })
+            };
+            if roll < 2.0 && v.time - *self.lane_since.get_or_insert(v.time) < DECK_WAIT_S && busy() {
+                axes.retain(|x| x.0 != axis::THROTTLE);
+                axes.push((axis::THROTTLE, 0.0));
+                return false;
+            }
+            let (_, off) = along_deck(o.pos, d, end, pos);
+            let (d, back) = ([d[0] * end, d[1] * end], lane - off);
+            let to = [d[0] * DECK_LEAD_M + d[1] * back, d[1] * DECK_LEAD_M - d[0] * back];
+            let l = to[0].hypot(to[1]);
+            self.runway = Some([to[0] / l, to[1] / l]);
         }
         let runway = self.runway.unwrap_or([f[0], f[2]]);
         let e = angle_between(f, runway);
+        if trace_air() && v.time.fract() < v.dt as f64 {
+            eprintln!("run t={:.0} {} at {:.0},{:.1},{:.0} v {s:.0} {e:.0}° off the runway, pitch {pit:.0}, {:.0} m over what is below", v.time, v.me.player, pos[0], pos[1], pos[2], pos[1] - below);
+        }
         // (some tail wheels turn the opposite way to the rudder: it watches what it does and corrects)
         if v.time >= self.look_wheel {
             if let Some((t, before)) = self.wheel
                 && v.time > t
-                && s > 2.0
+                && roll > 2.0
                 && e.abs() > before.abs() + 0.5
                 && e.abs() > 3.0
             {
@@ -88,15 +169,15 @@ impl Pilot {
             self.wheel = Some((v.time, e));
             self.look_wheel = v.time + 0.5;
         }
-        let sign = if s < 20.0 { self.wheel_sign } else { 1.0 };
+        let sign = if roll < 20.0 { self.wheel_sign } else { 1.0 };
         axes.push((axis::YAW, sign * (e / 15.0).clamp(-1.0, 1.0)));
         // with something ahead it does not manage to take off: better to brake to turn
         if e.abs() > 25.0 {
             axes.retain(|x| x.0 != axis::THROTTLE);
-            axes.push((axis::THROTTLE, if s > 8.0 { 0.0 } else { 0.5 }));
+            axes.push((axis::THROTTLE, if roll > 8.0 { 0.0 } else { 0.5 }));
         }
         // an obstacle or a dead end: after a while it gives up
-        if s < 2.0 {
+        if roll < 2.0 {
             let since = *self.stopped_since.get_or_insert(v.time);
             if v.time - since > 25.0 {
                 return true;
@@ -110,5 +191,18 @@ impl Pilot {
         axes.push((PITCH, PITCH_SIGN * cab.clamp(-1.0, 1.0)));
         axes.push((BANK, (0.03 * kind + 0.01 * drol).clamp(-1.0, 1.0)));
         return false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::along_deck;
+
+    /// Along a ship heading +x, its right is -z; running to its stern, both turn round.
+    #[test]
+    fn a_deck_has_a_length_and_a_side() {
+        let (ship, p) = ([100.0, 0.0, 50.0], [70.0, 20.0, 43.0]);
+        assert_eq!(along_deck(ship, [1.0, 0.0], 1.0, p), (-30.0, 7.0));
+        assert_eq!(along_deck(ship, [1.0, 0.0], -1.0, p), (30.0, -7.0));
     }
 }

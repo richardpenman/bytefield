@@ -9,6 +9,7 @@ pub mod paths;
 pub mod nav;
 pub mod driver;
 pub mod sailor;
+pub mod sea;
 pub mod trade;
 pub mod pilot;
 pub mod dogfight;
@@ -84,6 +85,8 @@ pub struct Maps {
     tanks: OnceLock<Option<Box<dyn NavBackend>>>,
     /// in a vehicle that swims, with `BYTEFIELD_NAV_TANKS=gridswim`: the tank grid with the water open ([`Maps::swim`])
     swim: OnceLock<Option<Box<dyn NavBackend>>>,
+    /// the water a small boat can go over, and a ship ([`Maps::sea`])
+    seas: [OnceLock<sea::Sea>; 2],
     /// the path searches, one queue per map
     looks_on_foot: Mutex<Searchers>,
     looks_tank: Mutex<Searchers>,
@@ -117,6 +120,14 @@ impl Maps {
             }
         });
         Arc::new(m)
+    }
+
+    /// The water a boat can go over, for a ship or for what is smaller ([`sea`]).
+    pub fn sea(&self, v: &BotView, ship: bool) -> &sea::Sea {
+        self.seas[ship as usize].get_or_init(|| {
+            let water = v.water();
+            sea::Sea::new(v.world_size(), if ship { sea::SHIP } else { sea::SMALL }, |x, z| v.ground(x, z).map_or(f32::MIN, |h| water - h))
+        })
     }
 
     pub fn foot(&self, v: &BotView) -> Option<&dyn NavBackend> {
