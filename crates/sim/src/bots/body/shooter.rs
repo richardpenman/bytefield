@@ -893,7 +893,7 @@ impl Shooter {
         // ammunition
         if me.rounds.0 == 0 {
             let pistol_loaded = || slot_ammo(me, weapons::PISTOL_SLOT).is_some_and(|a| a.0 > 0);
-            if self.fps.pistol && class != WeaponClass::Pistol && me.rounds.1 > 0 && d < PISTOL_FINISH_M && pistol_loaded() {
+            if self.fps.pistol && class != WeaponClass::Pistol && me.rounds.1 > 0 && pistol_finishes(self.wanted_slot, slot_in_hand(me), d) && pistol_loaded() {
                 self.request(v, weapons::PISTOL_SLOT);
             } else if me.rounds.1 > 0 {
                 axes.push((axis::RELOAD, 1.0));
@@ -952,9 +952,16 @@ fn pistol_away(wanted: Option<usize>, main: Option<(i32, i32)>, d: f32) -> bool 
     wanted != Some(weapons::PISTOL_SLOT) && main.is_some_and(|a| a.0 + a.1 > 0 && !(d < PISTOL_FINISH_M && a.0 == 0))
 }
 
+/// `bots:pistol-close`: whether the pistol comes out to finish a target at `d` m, the magazine in hand empty. Not when the weapon in hand is
+/// the one the target asks for: beside a tank, a bazooka's man with rockets to load drew the pistol, then the bazooka for the tank, and so
+/// on ten times a second (Tobruk). He loads.
+fn pistol_finishes(wanted: Option<usize>, in_hand: Option<usize>, d: f32) -> bool {
+    d < PISTOL_FINISH_M && (wanted.is_none() || wanted != in_hand)
+}
+
 /// Whether the weapon the target asks for is worth drawing: it carries it (`ammo`: its rounds, in the magazine and in the rest) with a
-/// round left. A tank asks for the bazooka; with no rocket left the pistol came out for the empty bazooka, and the bazooka for the
-/// tank, over and over (Tobruk).
+/// round left. A tank asks for the bazooka; with no rocket left the pistol would come out for the empty bazooka, and the bazooka for the
+/// tank, over and over.
 fn worth_drawing(ammo: Option<(i32, i32)>) -> bool {
     // (-1: rounds without end)
     ammo.is_some_and(|a| a.0 + a.1 != 0)
@@ -980,6 +987,15 @@ mod tests {
         assert!(!pistol_away(None, Some((0, 0)), 95.0), "a gun with no round left");
         assert!(!pistol_away(None, None, 95.0));
         assert!(!pistol_away(pistol, Some((1, 4)), 95.0), "a bazooka's man facing one on foot");
+    }
+
+    #[test]
+    fn beside_a_tank_the_bazooka_is_loaded() {
+        let bazooka = Some(weapons::PRIMARY_SLOT);
+        assert!(!pistol_finishes(bazooka, bazooka, 3.0), "a tank asks for the bazooka in hand");
+        assert!(pistol_finishes(None, bazooka, 3.0), "a rifle's man, point-blank");
+        assert!(pistol_finishes(None, None, 3.0));
+        assert!(!pistol_finishes(None, bazooka, 20.0));
     }
 
     #[test]
