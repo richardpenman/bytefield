@@ -6,6 +6,10 @@ you need your own copy.
 Battlefield 1942 and Refractor are trademarks of Electronic Arts / DICE. Bytefield is not affiliated with them.
 Rights holders: **revival-forge@proton.me**; we answer within days.
 
+## Contributors
+- **Richard Penman** ([@richardpenman](https://github.com/richardpenman)): macOS support and its guide, the menus in the system's
+  language, the briefing's text at any window size, the music that stops when a round starts, and the client's tests in the CI.
+
 ## Ported code
 | What | From | Licence | In Bytefield |
 |---|---|---|---|

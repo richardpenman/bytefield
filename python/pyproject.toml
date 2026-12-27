@@ -1,6 +1,6 @@
 [project]
 name = "bytefield-tools"
-version = "0.2.0"
+version = "0.2.1"
 description = "bytefield: tools, data inventory and reference tests around the Rust core"
 requires-python = ">=3.12"
 license = "GPL-3.0-or-later"

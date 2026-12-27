@@ -3,8 +3,8 @@
 This guide takes you from nothing to a game of Battlefield 1942 with Bytefield on a Mac. Mods, the HD Remaster
 textures, graphics and multiplayer work as on Windows: see [the Windows guide](windows.md), sections 5 to 7.
 
-*Status: written from the code and the CI's macOS build and tests; it has **not yet been run on a real Mac**. Parts marked
-**(to be confirmed)** need one. If something here is wrong for you, please [tell us](../../CONTRIBUTING.md#reporting-a-bug).*
+*Status: built and tested by the CI on macOS, and played on an Apple M1; Intel Macs have not been tried. Parts marked
+**(to be confirmed)** still need a run on a real Mac. If something here is wrong for you, please [tell us](../../CONTRIBUTING.md#reporting-a-bug).*
 
 ## 1. What you need
 
