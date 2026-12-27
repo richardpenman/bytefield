@@ -16,6 +16,7 @@ pub mod debug;
 pub mod vecmath;
 mod no_better_bots;
 pub mod dumb;
+pub mod odd;
 pub mod quality;
 pub mod round_events;
 pub mod input;
