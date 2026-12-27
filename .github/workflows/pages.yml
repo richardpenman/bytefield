@@ -1,10 +1,14 @@
 # This fork's GitHub Pages: every push to main that passes the tests is built for the browser and published
 # (https://richardpenman.github.io/bytefield/). A pages-* branch is tested and built, not published.
 #
+# The same pushes get a pre-release `build-<short commit>` with the packages for Linux, Windows and macOS, made by the same
+# scripts as by hand. No game data. A push that comes while another is being built takes its place.
+#
 # Storage: nothing is uploaded as an artifact, so nothing here counts against the account's allowance. What is built goes
 # straight to the gh-pages branch, whose one commit is replaced. GitHub's own deployment leaves an artifact of some 30 MB for
 # a day: the older ones are deleted after each publishing. The compiler's cache has an allowance of its own (10 GB a
-# repository, the oldest thrown out) and is kept for main alone.
+# repository, the oldest thrown out) and is kept for main alone. The packages go straight from each machine to a draft
+# release, whose files do not count either; it is published once the three are there, and the newest five are kept.
 name: pages
 on:
   push:
@@ -77,3 +81,82 @@ jobs:
         run: |
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=github-pages&per_page=100" --jq '.artifacts | sort_by(.created_at) | reverse | .[1:][].id' |
             while read -r id; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"; done
+  # ---- the packages: a draft release, filled by the three systems, then published
+  draft:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.make.outputs.tag }}
+    steps:
+      - id: make
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SUBJECT: ${{ github.event.head_commit.message }}
+        run: |
+          short=${GITHUB_SHA:0:7} tag=build-${GITHUB_SHA:0:7}
+          {
+            echo "Packages of commit $short: ${SUBJECT%%$'\n'*}"
+            echo
+            echo "No game data: Bytefield plays with your own copy of Battlefield 1942."
+            echo "macOS: the app is not notarised. On first start, System Settings → Privacy & Security → Open Anyway."
+          } > notes.md
+          # (left by a run of the same commit)
+          gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$tag" --draft --prerelease --target "$GITHUB_SHA" --title "Build $short" --notes-file notes.md
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+  package:
+    needs: draft
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, system: linux }
+          - { os: windows-latest, system: windows }
+          - { os: macos-latest, system: macos }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.system == 'macos' && 'aarch64-apple-darwin, x86_64-apple-darwin' || '' }}
+      - uses: Swatinem/rust-cache@v2
+      # linked against glibc 2.31 with zig, so that it runs on older distributions than the runner's
+      - if: matrix.system == 'linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+          curl -sSfL https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz | tar -xJ -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/zig-x86_64-linux-0.15.2" >> "$GITHUB_PATH"
+          echo "GLIBC=2.31" >> "$GITHUB_ENV"
+          command -v cargo-zigbuild || cargo install cargo-zigbuild --locked
+      - run: scripts/package-${{ matrix.system }} dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "${{ needs.draft.outputs.tag }}" dist/bytefield-* --clobber
+  release:
+    needs: [draft, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.draft.outputs.tag }}
+    steps:
+      - run: gh release edit "$TAG" --draft=false --prerelease
+      - name: Keep the newest five
+        run: |
+          # (and no draft of a run that failed or gave way to a newer push)
+          gh release list --limit 100 --json tagName,isDraft,createdAt --jq '
+              [.[] | select(.tagName | startswith("build-"))] | sort_by(.createdAt) | reverse
+              | (map(select(.isDraft | not))[5:] + map(select(.isDraft))) | .[].tagName' |
+            while read -r t; do gh release delete "$t" --yes --cleanup-tag || echo "$t: not deleted"; done
