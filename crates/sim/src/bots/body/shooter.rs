@@ -109,8 +109,9 @@ impl FpsTweaks {
 }
 
 /// `bots:pistol-close`: with the main gun dry, the pistol for an enemy within this, m (a person would not trade a gun for a
-/// pistol further out).
-pub const PISTOL_NEAR_M: f32 = 15.0;
+/// pistol much further out). At 15 m, one with no round left stood aiming the empty gun at an enemy 16 m off for two minutes
+/// (Stalingrad).
+pub const PISTOL_NEAR_M: f32 = 40.0;
 /// `bots:pistol-close`: with the magazine empty and the enemy within this, the pistol to finish him: drawing it (well under a
 /// second) is quicker than reloading a rifle or a sub-machine gun (`reloadTime` 3.8 to 5.6 s in BF1942), m.
 pub const PISTOL_FINISH_M: f32 = 5.0;
@@ -897,7 +898,7 @@ impl Shooter {
                 self.request(v, weapons::PISTOL_SLOT);
             } else if me.rounds.1 > 0 {
                 axes.push((axis::RELOAD, 1.0));
-            } else if class != WeaponClass::Pistol && (!self.fps.pistol || d <= PISTOL_NEAR_M) {
+            } else if class != WeaponClass::Pistol && (!self.fps.pistol || (d <= PISTOL_NEAR_M && worth_drawing(slot_ammo(me, weapons::PISTOL_SLOT)))) {
                 self.request(v, weapons::PISTOL_SLOT);
             }
             return;
