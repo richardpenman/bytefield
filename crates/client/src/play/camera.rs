@@ -158,6 +158,7 @@ pub(super) fn camera(
     mut near: Query<(&mut Transform, &FirstPerson), Without<PlayCamera>>,
     time: Res<Time>,
     mut smooth: Local<Option<Quat>>,
+    mut shaker: Local<Shaker>,
 ) {
     let Ok((mut t, mut proj)) = q.single_mut() else { return };
     camera_place(&g, &mut t);
@@ -168,6 +169,9 @@ pub(super) fn camera(
         let r = smooth.map_or(t.rotation, |r| r.slerp(t.rotation, k));
         *smooth = Some(r);
         t.rotation = r;
+    }
+    if let Some(q) = shaker.frame(&g, time.delta_secs()) {
+        t.rotation *= q;
     }
     let z = zoom(&g);
     let p = &g.session.sim.players[g.player];
