@@ -180,6 +180,10 @@ const PASS_OUT_LEAST_S: f64 = 5.0;
 const PASS_OUT_MOST_S: f64 = 35.0;
 /// Pulling away it stays this far inside the play area, m: what it needs to turn back (out of it a pilot dies).
 const PASS_EDGE_M: f32 = 600.0;
+/// And on a small map this share of its side, but no less than half a turning circle, m: with 600 m on a map 2 km across, no way out was
+/// long enough.
+const PASS_EDGE_SHARE: f32 = 0.15;
+const PASS_EDGE_LEAST_M: f32 = 300.0;
 /// Coming in, the run is over closer than this to the target, m, or once it is this many degrees off the nose within this distance, m.
 const PASS_OVER_M: f32 = 120.0;
 const PASS_BEHIND: f32 = 100.0;

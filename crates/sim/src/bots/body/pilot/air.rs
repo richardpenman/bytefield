@@ -61,20 +61,8 @@ impl Pilot {
         let at = aim.map_or(tg, |o| o.pos);
         let d = flat(pos, [at[0], at[2]]);
         let ahead_deg = angle_between(f, [at[0] - pos[0], at[2] - pos[2]]);
-        // where it pulls away to: straight on if that stays inside the play area with room to turn back, else the nearest heading
-        // that does (Kursk's planes flew out of it and died)
         let area = v.combat_area();
-        let inside = |p: [f32; 2], m: f32| p[0] > area[0] + m && p[0] < area[0] + area[2] - m && p[1] > area[1] + m && p[1] < area[1] + area[3] - m;
-        let away = |vel: [f32; 3]| {
-            let n = vel[0].hypot(vel[2]).max(1.0);
-            let d0 = [vel[0] / n, vel[2] / n];
-            let turned = |g: f32| {
-                let (sn, c) = g.to_radians().sin_cos();
-                [d0[0] * c - d0[1] * sn, d0[0] * sn + d0[1] * c]
-            };
-            let ends = |d: [f32; 2]| [at[0] + d[0] * PASS_OUT_M, at[2] + d[1] * PASS_OUT_M];
-            [0.0f32, 30.0, -30.0, 60.0, -60.0, 90.0, -90.0, 120.0, -120.0, 150.0, -150.0, 180.0].iter().map(|&g| turned(g)).find(|&d| inside(ends(d), PASS_EDGE_M)).unwrap_or(d0)
-        };
+        let away = |vel: [f32; 3]| pull_away(area, at, vel);
         let run = match self.run {
             Some(r) if flat(r.target, [tg[0], tg[2]]) < 300.0 => self.run.insert(Run { target: tg, ..r }),
             _ => self.run.insert(Run { target: tg, phase: if d > 0.7 * PASS_OUT_M { RunPhase::In } else { RunPhase::Out { dir: away(vel) } }, since: v.time, dropped: f64::MIN, aligned: false, best_miss: f32::MAX }),
@@ -84,7 +72,7 @@ impl Pilot {
                 *meta = [pos[0] + dir[0] * 1000.0, pos[2] + dir[1] * 1000.0];
                 forced = Some(None);
                 let gone = v.time - run.since;
-                let edge = !inside([pos[0], pos[2]], PASS_EDGE_M);
+                let edge = leaving(area, pos, vel);
                 if (gone > PASS_OUT_LEAST_S && (d > PASS_OUT_M || edge)) || gone > PASS_OUT_MOST_S {
                     *run = Run { phase: RunPhase::In, since: v.time, aligned: false, best_miss: f32::MAX, ..*run };
                 }
@@ -345,5 +333,69 @@ impl Pilot {
         axes.push((PITCH, PITCH_SIGN * cab.clamp(-1.0, 1.0)));
         axes.push((BANK, ala.clamp(-1.0, 1.0)));
         axes.push((axis::YAW, (0.03 * heading_d).clamp(-0.4, 0.4)));
+    }
+}
+
+/// How far inside the play area a point is, m (negative outside).
+fn depth(area: [f32; 4], p: [f32; 2]) -> f32 {
+    (p[0] - area[0]).min(area[0] + area[2] - p[0]).min(p[1] - area[1]).min(area[1] + area[3] - p[1])
+}
+
+/// How far inside the play area a pilot pulling away stays, m: [`PASS_EDGE_M`], less on a small map.
+fn edge_m(area: [f32; 4]) -> f32 {
+    (PASS_EDGE_SHARE * area[2].min(area[3])).clamp(PASS_EDGE_LEAST_M, PASS_EDGE_M)
+}
+
+/// Where a pilot going at `vel` pulls away to from the target `at`: straight on if that stays inside the play area with room to turn
+/// back, else the nearest heading that does (Kursk's planes flew out of it and died), else the one that ends the farthest inside.
+fn pull_away(area: [f32; 4], at: [f32; 3], vel: [f32; 3]) -> [f32; 2] {
+    let n = vel[0].hypot(vel[2]).max(1.0);
+    let d0 = [vel[0] / n, vel[2] / n];
+    let turned = |g: f32| {
+        let (sn, c) = g.to_radians().sin_cos();
+        [d0[0] * c - d0[1] * sn, d0[0] * sn + d0[1] * c]
+    };
+    let room = |d: [f32; 2]| depth(area, [at[0] + d[0] * PASS_OUT_M, at[2] + d[1] * PASS_OUT_M]);
+    let ways = || [0.0f32, 30.0, -30.0, 60.0, -60.0, 90.0, -90.0, 120.0, -120.0, 150.0, -150.0, 180.0].iter().map(|&g| turned(g));
+    ways().find(|&d| room(d) > edge_m(area)).or_else(|| ways().max_by(|a, b| room(*a).total_cmp(&room(*b)))).unwrap_or(d0)
+}
+
+/// Whether a pilot pulling away is near the edge of the play area and going nearer to it. (One that comes back in from it goes on: the
+/// factory of Battle_of_Britain is near an edge, and he turned back at once, too close to line up, and circled it.)
+fn leaving(area: [f32; 4], pos: [f32; 3], vel: [f32; 3]) -> bool {
+    let now = depth(area, [pos[0], pos[2]]);
+    now < edge_m(area) && depth(area, [pos[0] + vel[0], pos[2] + vel[2]]) < now
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Battle_of_Britain's area, 2 km a side: from each of its targets, whatever the heading in, there is a way out as long as the run in
+    /// needs that stays inside.
+    #[test]
+    fn a_pilot_pulls_away_far_enough_on_a_small_map() {
+        let area = [0.0, 0.0, 2048.0, 2048.0];
+        for at in [[1228.0, 105.0, 1728.0], [1427.0, 100.0, 1258.0], [1076.0, 100.0, 1279.0], [509.0, 100.0, 1370.0], [1746.0, 100.0, 1288.0]] {
+            for g in 0..12 {
+                let (sn, c) = (g as f32 * 30.0).to_radians().sin_cos();
+                let d = pull_away(area, at, [60.0 * sn, 0.0, 60.0 * c]);
+                let end = [at[0] + d[0] * PASS_OUT_M, at[2] + d[1] * PASS_OUT_M];
+                assert!(depth(area, end) > 200.0, "{at:?} {g}: {end:?}");
+            }
+        }
+        // Kursk's, 1 km a side: still room to turn
+        assert_eq!(edge_m([0.0, 0.0, 1024.0, 1024.0]), PASS_EDGE_LEAST_M);
+        // a large map keeps the room it had
+        assert_eq!(edge_m([0.0, 0.0, 4096.0, 4096.0]), PASS_EDGE_M);
+        assert_eq!(pull_away([0.0, 0.0, 4096.0, 4096.0], [2048.0, 0.0, 2048.0], [0.0, 0.0, 60.0]), [0.0, 1.0]);
+    }
+
+    #[test]
+    fn he_turns_back_at_the_edge_only_going_out() {
+        let area = [0.0, 0.0, 2048.0, 2048.0];
+        assert!(leaving(area, [1228.0, 150.0, 1900.0], [0.0, 0.0, 60.0]));
+        assert!(!leaving(area, [1228.0, 150.0, 1900.0], [0.0, 0.0, -60.0]), "coming back in");
+        assert!(!leaving(area, [1000.0, 150.0, 1000.0], [0.0, 0.0, 60.0]));
     }
 }

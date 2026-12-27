@@ -103,7 +103,8 @@ fn b23_the_attack_pilots_share_out_the_targets() {
     assert_eq!(e.air_pass(40.0, 1, here, &[], surface), None, "old reports");
 }
 
-/// The enemy's strongholds go before any report, the nearest one, kept until it falls and shared; with none left, the reports.
+/// The enemy's strongholds go before any report, the nearest one no other pilot is after, kept until it falls; with none left, the
+/// reports.
 #[test]
 fn the_bombers_go_for_the_strongholds_first() {
     let mut e = Team::default();
@@ -113,7 +114,8 @@ fn the_bombers_go_for_the_strongholds_first() {
     let mut ask = |me: usize, x: f32, s: &[(usize, [f32; 3])]| e.air_pass_or_stronghold(10.0, me, [x, 150.0, 0.0], s, &[], surface);
     assert_eq!(ask(1, 0.0, &[factory, tower]), Some((tower.1, true)), "the nearest, before the tank");
     assert_eq!(ask(1, 1600.0, &[factory, tower]), Some((tower.1, true)), "it keeps it while it turns past the other");
-    assert_eq!(ask(2, 0.0, &[factory, tower]), Some((tower.1, true)), "shared");
+    assert_eq!(ask(2, 0.0, &[factory, tower]), Some((factory.1, true)), "a mate has the tower");
+    assert_eq!(ask(3, 0.0, &[factory, tower]), Some((tower.1, true)), "both taken: the nearest");
     assert_eq!(ask(1, 0.0, &[factory]), Some((factory.1, true)), "the tower is down");
     assert_eq!(ask(1, 0.0, &[]), Some(([300.0, 0.0, 0.0], false)), "none left: the reports");
 }
