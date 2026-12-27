@@ -885,8 +885,7 @@ impl Shooter {
         // `bots:pistol-close`: the pistol in hand and the main gun with rounds: back to it, unless finishing one point-blank with its
         // magazine empty
         if self.fps.pistol && class == WeaponClass::Pistol {
-            let main = slot_ammo(me, weapons::PRIMARY_SLOT);
-            if main.is_some_and(|a| a.0 + a.1 > 0) && !(d < PISTOL_FINISH_M && main.is_some_and(|a| a.0 == 0)) {
+            if pistol_away(self.wanted_slot, slot_ammo(me, weapons::PRIMARY_SLOT), d) {
                 self.request(v, weapons::PRIMARY_SLOT);
                 return;
             }
@@ -946,7 +945,32 @@ impl Shooter {
     }
 }
 
+/// `bots:pistol-close`: whether the pistol in hand goes back for the main gun (`main`: its rounds, in the magazine and in the rest) with
+/// the target at `d` m. Not when the pistol is what the target asks for (`wanted`): a bazooka's man facing one on foot drew it and put
+/// it back seven times a second, and neither fired nor walked for minutes (Omaha's beach).
+fn pistol_away(wanted: Option<usize>, main: Option<(i32, i32)>, d: f32) -> bool {
+    wanted != Some(weapons::PISTOL_SLOT) && main.is_some_and(|a| a.0 + a.1 > 0 && !(d < PISTOL_FINISH_M && a.0 == 0))
+}
+
 /// The rounds of what it carries in `slot` (in the magazine, and in the rest), if it carries something there.
 fn slot_ammo(me: &crate::bot_api::Me, slot: usize) -> Option<(i32, i32)> {
     me.items.iter().position(|i| i.0 == slot).and_then(|k| me.ammo.get(k).copied())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The pistol goes back for a main gun with rounds, unless it finishes one point-blank with that gun's magazine empty; and not
+    /// when it is what the target asks for: the two rules undid each other's change for as long as the target was in sight.
+    #[test]
+    fn the_pistol_asked_for_stays_in_hand() {
+        let pistol = Some(weapons::PISTOL_SLOT);
+        assert!(pistol_away(None, Some((1, 4)), 95.0));
+        assert!(pistol_away(Some(weapons::PRIMARY_SLOT), Some((1, 4)), 95.0));
+        assert!(!pistol_away(None, Some((0, 4)), 3.0), "point-blank, the gun's magazine empty");
+        assert!(!pistol_away(None, Some((0, 0)), 95.0), "a gun with no round left");
+        assert!(!pistol_away(None, None, 95.0));
+        assert!(!pistol_away(pistol, Some((1, 4)), 95.0), "a bazooka's man facing one on foot");
+    }
 }
