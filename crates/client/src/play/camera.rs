@@ -202,6 +202,10 @@ pub(super) fn camera(
     }
 }
 
+/// The cross over a sniper's scope (`setSniperSight`), and its lines' width, px.
+const SIGHT_LINE: Color = Color::srgba(0.0, 0.0, 0.0, 0.85);
+const SIGHT_LINE_PX: f32 = 2.0;
+
 /// The scope's picture: made once (its texture from `menu/texture/<icon>`, as wide as a 4:3
 /// screen as high as ours, black on both sides), shown while zoomed with a scope. (The `.dds` of
 /// the same name when there is no `.tga`: DC's `m25_scope.tga` is `m25_scope.dds`.)
@@ -214,6 +218,7 @@ pub(super) fn scope(mut commands: Commands, g: Res<Game>, mut images: ResMut<Ass
         *made = true;
         let p = &g.session.sim.players[g.player];
         let icon = p.soldier.and_then(|i| g.session.sim.vehicles[i].soldier()?.weapon.as_ref().map(|w| w.template.name.clone()));
+        let sight = icon.as_ref().and_then(|w| g.session.sim.world.db.object_template(w)?.get("setsnipersight")?.first()?.trim().parse::<f32>().ok()).is_some_and(|v| v != 0.0);
         let file = icon.and_then(|w| g.session.sim.world.db.object_template(&w)?.get("setscopeicon")?.first().map(|f| f.trim_matches('"').to_string())).unwrap_or_else(|| "sniper.tga".into());
         let stem = file.rsplit_once('.').map_or(file.as_str(), |s| s.0);
         let Some(handle) = cache.texture(&g.session.sim.world.vfs, &format!("menu/Texture/{stem}"), &mut images) else {
@@ -228,6 +233,15 @@ pub(super) fn scope(mut commands: Commands, g: Res<Game>, mut images: ResMut<Ass
                 // drawn over a 4:3 screen in the original: its circle is round so stretched
                 c.spawn((ImageNode { image: handle, image_mode: bevy::ui::widget::NodeImageMode::Stretch, ..default() }, Node { height: Val::Percent(100.0), aspect_ratio: Some(4.0 / 3.0), ..default() }));
                 c.spawn(black());
+                // the sight's cross: the picture is the tube alone, its middle clear, so `setSniperSight` must draw it.
+                // HYPOTHESIS: how it looks, a thin black cross from edge to edge, as the original draws over the binoculars'
+                // picture (`artview`). How to check: a capture of the original zoomed with a sniper's rifle.
+                if sight {
+                    let line = |node: Node| (Node { position_type: PositionType::Absolute, ..node }, BackgroundColor(SIGHT_LINE));
+                    let back = UiRect { left: Val::Px(-0.5 * SIGHT_LINE_PX), top: Val::Px(-0.5 * SIGHT_LINE_PX), ..default() };
+                    c.spawn(line(Node { left: Val::Percent(50.0), width: Val::Px(SIGHT_LINE_PX), height: Val::Percent(100.0), margin: UiRect { top: Val::ZERO, ..back }, ..default() }));
+                    c.spawn(line(Node { top: Val::Percent(50.0), height: Val::Px(SIGHT_LINE_PX), width: Val::Percent(100.0), margin: UiRect { left: Val::ZERO, ..back }, ..default() }));
+                }
             });
         return;
     }
