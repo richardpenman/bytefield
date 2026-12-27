@@ -8,7 +8,7 @@
 # straight to the gh-pages branch, whose one commit is replaced. GitHub's own deployment leaves an artifact of some 30 MB for
 # a day: the older ones are deleted after each publishing. The compiler's cache has an allowance of its own (10 GB a
 # repository, the oldest thrown out) and is kept for main alone. The packages go straight from each machine to a draft
-# release, whose files do not count either; it is published once the three are there, and the newest five are kept.
+# release, whose files do not count either; it is published when the three are done, and the newest five are kept.
 name: pages
 on:
   push:
@@ -111,6 +111,7 @@ jobs:
   package:
     needs: draft
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { os: ubuntu-latest, system: linux }
@@ -144,6 +145,8 @@ jobs:
         run: gh release upload "${{ needs.draft.outputs.tag }}" dist/bytefield-* --clobber
   release:
     needs: [draft, package]
+    # (with what there is: GitHub had no Mac free for the first of these. Running the failed job again adds its package)
+    if: ${{ !cancelled() && needs.draft.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -152,7 +155,9 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ needs.draft.outputs.tag }}
     steps:
-      - run: gh release edit "$TAG" --draft=false --prerelease
+      - run: |
+          [ "$(gh release view "$TAG" --json assets --jq '.assets | length')" -gt 0 ] || { echo "no package was built" >&2; exit 1; }
+          gh release edit "$TAG" --draft=false --prerelease
       - name: Keep the newest five
         run: |
           # (and no draft of a run that failed or gave way to a newer push)
