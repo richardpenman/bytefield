@@ -46,6 +46,8 @@ pub struct Walker {
     pub jammed: Option<([f32; 3], [f32; 3])>,
     /// how it has tried to get past where it is stuck
     pub hops: Hops,
+    /// where the map's jump it is making lands
+    pub leaping: Option<[f32; 3]>,
 }
 
 /// What it has tried at the places it got stuck at. A hop or two gets over what the map does not know; a bot that went on hopping at the same
@@ -97,6 +99,11 @@ impl Hops {
         }
         h.last = t;
         true
+    }
+
+    /// It got over at `pos`: what it tried there did not fail.
+    pub fn over(&mut self, pos: [f32; 3]) {
+        self.0.retain(|h| flat(pos, h.at) >= HOPS_PLACE_M);
     }
 
     /// It gives up a point from `pos`: whether it had already given one up there.
@@ -222,7 +229,7 @@ pub fn walkable(v: &BotView, pos: [f32; 3], b: [f32; 2]) -> bool {
 
 impl Default for Walker {
     fn default() -> Walker {
-        Walker { path: Vec::new(), point: None, stopped_until: 0.0, anchor: [0.0; 2], anchor_t: 0.0, best: f32::MAX, look_path: 0.0, lookout: [0.0; 2], lookout_t: 0.0, flight_until: 0.0, flight: [0.0; 2], vetoes: Vec::new(), requested_point: None, avoid: Vec::new(), edge_t: f64::NEG_INFINITY, seeks_way_out: false, ways_tried: Vec::new(), ran_from: None, jammed: None, hops: Hops::default() }
+        Walker { path: Vec::new(), point: None, stopped_until: 0.0, anchor: [0.0; 2], anchor_t: 0.0, best: f32::MAX, look_path: 0.0, lookout: [0.0; 2], lookout_t: 0.0, flight_until: 0.0, flight: [0.0; 2], vetoes: Vec::new(), requested_point: None, avoid: Vec::new(), edge_t: f64::NEG_INFINITY, seeks_way_out: false, ways_tried: Vec::new(), ran_from: None, jammed: None, hops: Hops::default(), leaping: None }
     }
 }
 
@@ -716,12 +723,22 @@ impl Walker {
     /// Its next point is where a jump from about here lands (on the mesh): after [`Walker::walk`], it jumps, running; not for ever, if it
     /// does not get there.
     pub fn leap(&mut self, v: &BotView, maps: &Maps, axes: &mut Vec<(usize, f32)>) {
+        // (it landed: through a window and back in a moment later, the hops out left it none for the way in)
+        let at = feet(v.me.pos);
+        if let Some(l) = self.leaping
+            && flat(at, xz(l)) < 1.0
+            && (at[1] - l[1]).abs() < 0.5
+        {
+            self.hops.over(at);
+            self.leaping = None;
+        }
         let Some(&p) = self.path.first() else { return };
         if !axes.iter().any(|a| a.0 == axis::THROTTLE && a.1 > 0.0) || !maps.foot(v).is_some_and(|g| g.leap(feet(v.me.pos), p)) {
             return;
         }
         if self.hops.hop(v.time, v.me.pos) {
             axes.push((axis::ACTION, 1.0));
+            self.leaping = Some(p);
         }
     }
 
@@ -756,6 +773,9 @@ mod tests {
         assert_eq!(hopped(&mut h, 46.0, wall), 0.0, "back at the wall");
         assert!(h.again(56.0, wall) && !h.again(56.0, other));
         assert!(hopped(&mut h, 120.0, wall) > 1.0, "a while later");
+        // a jump that got over leaves as many for the next
+        h.over(wall);
+        assert!(hopped(&mut h, 130.0, wall) > 1.0, "after getting over");
         // asked only of the steps on the ground, one a second: as many hops
         let mut h = Hops::default();
         assert_eq!((0..20).filter(|k| h.hop(*k as f64, wall)).count(), HOPS_MOST as usize);
