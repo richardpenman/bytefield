@@ -776,7 +776,7 @@ impl Shooter {
     pub fn shoot_on_foot(&mut self, v: &BotView, rng: &mut Rng, alternate: &mut bool, axes: &mut Vec<(usize, f32)>, class: WeaponClass, d: f32, aimed: bool, reach: f32) {
         self.weapons(v, rng, axes, class, d);
         // (bots: while switching to the weapon the target asks for, it does not fire the one it carries)
-        let changing = self.wanted_slot.is_some_and(|r| slot_in_hand(&v.me) != Some(r) && v.me.items.iter().any(|i| i.0 == r));
+        let changing = self.wanted_slot.is_some_and(|r| slot_in_hand(&v.me) != Some(r) && worth_drawing(slot_ammo(&v.me, r)));
         let grenade_only = class != WeaponClass::Granada && self.target.is_some_and(|t| self.grenade_only.contains(&t.0));
         self.why = if v.time < self.ready_at {
             "reaction"
@@ -905,7 +905,7 @@ impl Shooter {
         // bots: the weapon the target asks for (decided by whoever drives the body, with hysteresis)
         if let Some(r) = self.wanted_slot
             && slot_in_hand(me) != Some(r)
-            && me.items.iter().any(|i| i.0 == r)
+            && worth_drawing(slot_ammo(me, r))
         {
             self.request(v, r);
             return;
@@ -952,6 +952,14 @@ fn pistol_away(wanted: Option<usize>, main: Option<(i32, i32)>, d: f32) -> bool 
     wanted != Some(weapons::PISTOL_SLOT) && main.is_some_and(|a| a.0 + a.1 > 0 && !(d < PISTOL_FINISH_M && a.0 == 0))
 }
 
+/// Whether the weapon the target asks for is worth drawing: it carries it (`ammo`: its rounds, in the magazine and in the rest) with a
+/// round left. A tank asks for the bazooka; with no rocket left the pistol came out for the empty bazooka, and the bazooka for the
+/// tank, over and over (Tobruk).
+fn worth_drawing(ammo: Option<(i32, i32)>) -> bool {
+    // (-1: rounds without end)
+    ammo.is_some_and(|a| a.0 + a.1 != 0)
+}
+
 /// The rounds of what it carries in `slot` (in the magazine, and in the rest), if it carries something there.
 fn slot_ammo(me: &crate::bot_api::Me, slot: usize) -> Option<(i32, i32)> {
     me.items.iter().position(|i| i.0 == slot).and_then(|k| me.ammo.get(k).copied())
@@ -972,5 +980,14 @@ mod tests {
         assert!(!pistol_away(None, Some((0, 0)), 95.0), "a gun with no round left");
         assert!(!pistol_away(None, None, 95.0));
         assert!(!pistol_away(pistol, Some((1, 4)), 95.0), "a bazooka's man facing one on foot");
+    }
+
+    #[test]
+    fn an_empty_weapon_is_not_drawn_for_a_target() {
+        assert!(worth_drawing(Some((0, 2))));
+        assert!(worth_drawing(Some((1, 0))));
+        assert!(worth_drawing(Some((-1, 0))), "rounds without end");
+        assert!(!worth_drawing(Some((0, 0))), "a bazooka with no rocket left, facing a tank");
+        assert!(!worth_drawing(None), "not carried");
     }
 }
