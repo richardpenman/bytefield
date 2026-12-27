@@ -43,10 +43,12 @@ pub enum Action {
     GoToGoal,
     /// wounded, heads for the nearest medic of its side
     FindMedic,
+    /// its main gun has no round left: goes to an ammo box
+    Rearm,
 }
 
 /// The actions it chooses among today (ties are broken in this order).
-pub const MENU: [Action; 7] = [Action::GoToGoal, Action::Fight, Action::TakeCover, Action::Retreat, Action::FindMedic, Action::Heal, Action::Repair];
+pub const MENU: [Action; 8] = [Action::GoToGoal, Action::Fight, Action::TakeCover, Action::Retreat, Action::FindMedic, Action::Heal, Action::Repair, Action::Rearm];
 
 /// What it looks at to decide.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -81,6 +83,11 @@ pub struct Situation {
     pub medic_m: Option<f32>,
     /// is an engineer: metres to the nearest vehicle with its own crew and little health (within [`REPAIR_RADIUS`])
     pub damaged_m: Option<f32>,
+    /// no round left in its main gun nor its pistol
+    pub dry: bool,
+    /// its main gun has no round left (or it is still loading up beside the box): metres to the nearest ammo box with some (within
+    /// [`REARM_M`])
+    pub depot_m: Option<f32>,
     // ---- difficulty
     /// below this health it does not take risks (by its profile; [`HEALTH_LOW`] for the normal one)
     pub low_health: f32,
@@ -89,7 +96,7 @@ pub struct Situation {
 impl Situation {
     /// With nothing around: healthy, on foot, no order.
     pub fn calm() -> Situation {
-        Situation { health: 1.0, ammo: (30, 90), enemies_seen: 0, mates_near: 0, goal_distance: 100.0, order: Order::free(), urgent: false, on_foot: true, enemy_m: None, since_enemy: 1e3, no_cover: false, wounded: None, called: false, medic_m: None, damaged_m: None, low_health: HEALTH_LOW }
+        Situation { health: 1.0, ammo: (30, 90), enemies_seen: 0, mates_near: 0, goal_distance: 100.0, order: Order::free(), urgent: false, on_foot: true, enemy_m: None, since_enemy: 1e3, no_cover: false, wounded: None, called: false, medic_m: None, damaged_m: None, dry: false, depot_m: None, low_health: HEALTH_LOW }
     }
 }
 
@@ -155,6 +162,12 @@ pub enum Reaction {
     Heard,
 }
 
+/// With no round left it goes this far for an ammo box, m; beside it, it loads up for this long, s; and if by then the main gun has none
+/// (the box gives none), it does not go to one again for this long, s.
+pub const REARM_M: f32 = 150.0;
+pub const REARM_S: f64 = 6.0;
+pub const REARM_REST_S: f64 = 40.0;
+
 /// B14: a fixed gun within this is at hand, m; it takes it with an enemy soldier in sight within this, m, or an enemy plane within
 /// this of the gun, m; it goes to it for this long at most, s.
 pub const FIXED_M: f32 = 20.0;
@@ -219,6 +232,9 @@ impl Action {
             }
             Action::Heal if s.on_foot && !s.urgent && s.called && !near => s.wounded.map_or(0.0, |(d, _)| 0.85 - d / 600.0),
             Action::Heal if s.on_foot && !s.urgent && calm_one => s.wounded.map_or(0.0, |(d, h)| p.util_heal + (1.0 - h) * 0.3 - d / 600.0),
+            // (with nothing left to fire, even with the enemy near: it cannot fight. HYPOTHESIS: a person would; not measured)
+            Action::Rearm if s.on_foot && !s.urgent && s.depot_m.is_some() && s.dry => 1.2,
+            Action::Rearm if s.on_foot && !s.urgent && s.depot_m.is_some() && !seen => p.util_medic,
             Action::Repair if s.on_foot && !s.urgent && calm_one && s.damaged_m.is_some() => p.util_repair,
             _ => 0.0,
         }
@@ -676,6 +692,10 @@ pub struct Individual {
     look_t: f64,
     /// the medic it no longer goes to (does not heal it) and until when; since when it has waited beside one
     medic_veto: Option<(usize, f64)>,
+    /// the ammo box it goes to (place, radius, metres), since when it has been beside it, and until when it goes to none
+    depot: Option<([f32; 3], f32, f32)>,
+    beside_depot: Option<f64>,
+    rearm_rest_until: f64,
     beside_medic: Option<f64>,
     /// the hidden spot it goes to, when it looks for another, since when it is in it, and until when it does not look (none)
     cover: Option<[f32; 3]>,
@@ -767,6 +787,9 @@ impl Individual {
             damaged: None,
             look_t: 0.0,
             medic_veto: None,
+            depot: None,
+            beside_depot: None,
+            rearm_rest_until: 0.0,
             beside_medic: None,
             cover: None,
             cover_search: 0.0,

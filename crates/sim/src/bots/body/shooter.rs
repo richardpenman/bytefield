@@ -969,7 +969,7 @@ fn worth_drawing(ammo: Option<(i32, i32)>) -> bool {
 }
 
 /// The rounds of what it carries in `slot` (in the magazine, and in the rest), if it carries something there.
-fn slot_ammo(me: &crate::bot_api::Me, slot: usize) -> Option<(i32, i32)> {
+pub(crate) fn slot_ammo(me: &crate::bot_api::Me, slot: usize) -> Option<(i32, i32)> {
     me.items.iter().position(|i| i.0 == slot).and_then(|k| me.ammo.get(k).copied())
 }
 

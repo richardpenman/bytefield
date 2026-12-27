@@ -40,6 +40,7 @@ impl Individual {
         }
         let others = v.others();
         self.look(v, &others, command);
+        self.look_for_rounds(v);
         let s = Situation {
             health: me.health,
             ammo: me.rounds,
@@ -56,6 +57,8 @@ impl Individual {
             called: self.heal_called,
             medic_m: self.medic.map(|m| m.2),
             damaged_m: self.damaged.map(|d| d.2),
+            dry: self.dry(v),
+            depot_m: self.depot.map(|d| d.2),
             low_health: self.profile.low_health(),
         };
         let a = choose(&s, self.action, self.action_since, t, &self.settings.params);
@@ -72,6 +75,31 @@ impl Individual {
             self.beside_medic = None;
         }
         a
+    }
+
+    /// No round left in its main gun nor its pistol.
+    pub(super) fn dry(&self, v: &BotView) -> bool {
+        use crate::bots::body::{shooter::slot_ammo, weapons};
+        let none = |slot: usize| slot_ammo(&v.me, slot).is_none_or(|a| a.0 + a.1 == 0);
+        v.me.inside.is_none() && none(weapons::PRIMARY_SLOT) && none(weapons::PISTOL_SLOT)
+    }
+
+    /// Which ammo box it goes to, if its main gun has no round left; beside it, it stays [`REARM_S`] to load up.
+    pub(super) fn look_for_rounds(&mut self, v: &BotView) {
+        use crate::bots::body::{shooter::slot_ammo, weapons::PRIMARY_SLOT};
+        let t = v.time;
+        let empty = v.me.inside.is_none() && slot_ammo(&v.me, PRIMARY_SLOT).is_some_and(|a| a.0 + a.1 == 0);
+        let loading = self.beside_depot.is_some_and(|since| t - since < REARM_S);
+        if self.beside_depot.is_some() && !loading {
+            self.beside_depot = None;
+            if empty {
+                self.rearm_rest_until = t + REARM_REST_S;
+            }
+        }
+        self.depot = if (empty || loading) && t >= self.rearm_rest_until { v.ammo_depot(PRIMARY_SLOT, REARM_M) } else { None };
+        if self.depot.is_none() {
+            self.beside_depot = None;
+        }
     }
 
     /// Who is wounded (if a medic), which medic it has nearby (if not) and which vehicle with its own inside is damaged (if
@@ -188,6 +216,19 @@ impl Individual {
                 let h = self.wounded?;
                 self.body.trade.heal = Some(h.0);
                 Some((h.1, 3.0))
+            }
+            Action::Rearm => {
+                let d = self.depot?;
+                if d.2 < d.1 {
+                    self.beside_depot.get_or_insert(t);
+                }
+                self.body.break_contact = true;
+                Some((d.0, (d.1 * 0.5).max(1.0)))
+            }
+            // (with nothing to fire it does not stand aiming at whom it sees: it goes on to its goal)
+            Action::Fight | Action::GoToGoal if self.dry(v) => {
+                self.body.break_contact = true;
+                None
             }
             Action::Repair => {
                 let r = self.damaged?;
