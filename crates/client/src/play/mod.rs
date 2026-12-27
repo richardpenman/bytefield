@@ -370,6 +370,8 @@ struct Shape {
     scroll: Option<Scroll>,
     /// a wheel: its radius, how far it has turned (radians)
     spin: Option<(Wheel, f32)>,
+    /// a gun's barrel that slides back at a shot
+    recoil: Option<Recoil>,
     /// a side of a cockpit: seen from inside or from outside
     cockpit: Option<model::Cockpit>,
     /// a side of a `CompareSelector`, see [`model::Draw::compare`]

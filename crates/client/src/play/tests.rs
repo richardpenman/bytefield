@@ -248,6 +248,25 @@ pub(crate) mod with_data {
         assert!(moved.abs() < 0.06 && rest < moved - 0.08, "{rest} {moved}");
     }
 
+    /// A gun's barrel: all the way back at the shot, forward again at its speed, and only then.
+    #[test]
+    fn a_barrel_slides_back_at_the_shot() {
+        struct Mem;
+        impl bytefield_con::ScriptFs for Mem {
+            fn read(&self, _: &str) -> Option<Vec<u8>> {
+                Some(b"ObjectTemplate.create FireArms gun\nObjectTemplate.recoilSize 50\nObjectTemplate.recoilSpeed 10.0\nObjectTemplate.create FireArms mg\nObjectTemplate.recoilSpeed 50.0\n".to_vec())
+            }
+        }
+        let mut it = bytefield_con::Interpreter::new(&Mem, Default::default());
+        it.run_file("init.con", &[]);
+        assert!(Recoil::of(&it.host, "mg").is_none());
+        let mut r = Recoil::of(&it.host, "gun").unwrap();
+        assert_eq!(r.advance(0.0, 0.1), 0.0);
+        assert_eq!(r.advance(3.0, 0.1), 0.5);
+        assert!((r.advance(2.9, 1.0) - 0.4).abs() < 1e-6);
+        assert_eq!(r.advance(0.0, 60.0), 0.0);
+    }
+
     /// A bazooka fired at the ground hits it and explodes; the effect of its material against
     /// the sand's (`MaterialManager.setEffectTemplate`: `e_ExplBazooka`) loads.
     #[test]

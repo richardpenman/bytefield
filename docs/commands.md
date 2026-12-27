@@ -94,7 +94,7 @@ cargo test --release -p bytefield-server -- --nocapture                         
 
 ```
 scripts/bytefield data/game DC_Final DC_Basrahs_Edge --fly                              # free viewer, no simulation
-scripts/bytefield data/game bf1942 El_Alamein --fly --at 1264.9/60/645.6 --look 1300/40/700 --screenshot data/out/shots/x.png
+scripts/bytefield data/game bf1942 El_Alamein --fly --at 1264.9,60,645.6 --look 1300,40,700 --screenshot data/out/shots/x.png
 target/release/topdown data/game bf1942 El_Alamein data/out/el_alamein               # top-down view as PNG, no GPU
 target/release/vehicles data/game bf1942 --show T34                                  # a vehicle's component tree
 ```

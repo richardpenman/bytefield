@@ -250,6 +250,19 @@ fn fov_modifier(p: &Projection) -> f32 {
     }
 }
 
+/// A placed object's piece that turns by itself (a windmill's wings).
+#[derive(Component, Clone, Copy)]
+pub struct Turns(pub scene::Turning);
+
+/// Turns the mills' wings and wheels and the radars; before the transforms propagate. Only on screen: the simulation
+/// keeps them as placed (its obstacles do not move).
+pub fn turn_statics(time: Res<Time>, mut pieces: Query<(&Turns, &mut Transform)>) {
+    let t = time.elapsed_secs_f64();
+    for (r, mut tr) in &mut pieces {
+        *tr = assets::to_transform(&r.0.at(t));
+    }
+}
+
 /// Sways the trees near the eye ([`TreeSway`]); before the transforms propagate.
 pub fn sway_trees(time: Res<Time>, eye: Query<(&Transform, &Projection), (With<WorldCamera>, Without<ReflectionCamera>, Without<TreeSway>)>, mut trees: Query<(&TreeSway, &mut Transform)>) {
     let Ok((tr, p)) = eye.single() else { return };
@@ -814,7 +827,7 @@ pub fn spawn(world: &World, commands: &mut Commands, meshes: &mut Assets<Mesh>, 
     let mut fade_radius: std::collections::HashMap<String, f32> = Default::default();
     let exp = scene::expand_level(&world.db);
     let mut drawn = 0;
-    let mut objects: std::collections::BTreeMap<usize, Vec<(Part, ([u8; 3], [f32; 3], Option<(TreeFade, Vec4)>, Option<TreeSway>))>> = std::collections::BTreeMap::new();
+    let mut objects: std::collections::BTreeMap<usize, Vec<(Part, ([u8; 3], [f32; 3], Option<(TreeFade, Vec4)>, Option<TreeSway>, Option<scene::Turning>))>> = std::collections::BTreeMap::new();
     // the trees' billboards, by species: the `.tm`'s box and views, the texture, the quads
     let renderer = TreeRenderer::of(world);
     let mut tms: std::collections::HashMap<String, Option<([[f32; 3]; 2], u32)>> = std::collections::HashMap::new();
@@ -863,7 +876,7 @@ pub fn spawn(world: &World, commands: &mut Commands, meshes: &mut Assets<Mesh>, 
             // TODO: a small static with its lightmap (none in view in Husky's reference run): whether the client darkens it
             // too (the material's flag & 4); here not.
             let factor = if lit.is_some() { [255; 3] } else { tree_factor(&d.kind, &d.mesh, t.translation, bytefield_world::shadow::instance_colour(&world.db.instances[d.instance])) };
-            objects.entry(d.instance).or_default().push(((d.kind.clone(), m, mat, lit, t), (factor, sprite, fade, sway)));
+            objects.entry(d.instance).or_default().push(((d.kind.clone(), m, mat, lit, t), (factor, sprite, fade, sway, d.turning)));
         }
     }
     // with the sun's shadows: which statics' shadows the tiles carry (into the statics' map too), and which not (into
@@ -872,7 +885,7 @@ pub fn spawn(world: &World, commands: &mut Commands, meshes: &mut Assets<Mesh>, 
     // (where the statics stand on the ground: no grass there, through a house's or a bunker's floor)
     let mut footprints = Vec::new();
     for (i, parts) in objects {
-        let (parts, factors): (Vec<Part>, Vec<([u8; 3], [f32; 3], Option<(TreeFade, Vec4)>, Option<TreeSway>)>) = parts.into_iter().unzip();
+        let (parts, factors): (Vec<Part>, Vec<([u8; 3], [f32; 3], Option<(TreeFade, Vec4)>, Option<TreeSway>, Option<scene::Turning>)>) = parts.into_iter().unzip();
         let b = bounds(&parts, meshes);
         if let Some((lo, hi)) = b.filter(|_| parts.iter().any(|p| p.0 != "treemesh")) {
             footprints.push((lo, hi));
@@ -881,8 +894,8 @@ pub fn spawn(world: &World, commands: &mut Commands, meshes: &mut Assets<Mesh>, 
         if !baked {
             unbaked.push(world.db.instances[i].template.as_str());
         }
-        for ((kind, m, mat, lit, t), (factor, sprite, fade, sway)) in parts.into_iter().zip(factors) {
-            trees.spawn(commands, &kind, Mesh3d(m), mat, lit, t, baked, factor, sprite, fade, sway, materials, tree_materials, meshes);
+        for ((kind, m, mat, lit, t), (factor, sprite, fade, sway, turning)) in parts.into_iter().zip(factors) {
+            trees.spawn(commands, &kind, Mesh3d(m), mat, lit, t, baked, factor, sprite, fade, sway, turning, materials, tree_materials, meshes);
             drawn += 1;
         }
     }
@@ -919,7 +932,7 @@ pub fn spawn(world: &World, commands: &mut Commands, meshes: &mut Assets<Mesh>, 
             let tr = assets::to_transform(&at.mul(&d.local));
             for (m, mat) in cache.get(&world.vfs, &d.kind, &d.file, meshes, materials, images) {
                 let factor = tree_factor(&d.kind, &d.file, tr.translation, [1.0; 3]);
-                trees.spawn(commands, &d.kind, Mesh3d(m), mat, None, tr, true, factor, [1.0; 3], None, None, materials, tree_materials, meshes);
+                trees.spawn(commands, &d.kind, Mesh3d(m), mat, None, tr, true, factor, [1.0; 3], None, None, None, materials, tree_materials, meshes);
                 drawn += 1;
             }
         }
@@ -1048,12 +1061,16 @@ impl ShadowProxies {
 
 impl Trees {
     #[allow(clippy::too_many_arguments)]
-    fn spawn(&mut self, commands: &mut Commands, kind: &str, mesh: Mesh3d, mat: Handle<StandardMaterial>, lit: Option<Handle<BakedMaterial>>, t: Transform, baked: bool, factor: [u8; 3], sprite: [f32; 3], fade: Option<(TreeFade, Vec4)>, sway: Option<TreeSway>, materials: &Assets<StandardMaterial>, tree_materials: &mut Assets<TreeMaterial>, meshes: &Assets<Mesh>) {
-        let merged = self.cast && kind != "treemesh" && meshes.get(&mesh.0).zip(materials.get(&mat)).is_some_and(|(m, s)| self.proxies.add(m, s, &t, baked));
+    fn spawn(&mut self, commands: &mut Commands, kind: &str, mesh: Mesh3d, mat: Handle<StandardMaterial>, lit: Option<Handle<BakedMaterial>>, t: Transform, baked: bool, factor: [u8; 3], sprite: [f32; 3], fade: Option<(TreeFade, Vec4)>, sway: Option<TreeSway>, turning: Option<scene::Turning>, materials: &Assets<StandardMaterial>, tree_materials: &mut Assets<TreeMaterial>, meshes: &Assets<Mesh>) {
+        // (what turns casts by itself: merged, its shadow would stand still)
+        let merged = self.cast && turning.is_none() && kind != "treemesh" && meshes.get(&mesh.0).zip(materials.get(&mat)).is_some_and(|(m, s)| self.proxies.add(m, s, &t, baked));
         let cast = self.cast && !merged;
         // (with its lightmap: as the others, its own material)
         if let Some(lit) = lit {
             let mut e = commands.spawn((mesh, MeshMaterial3d(lit), t));
+            if let Some(r) = turning {
+                e.insert(Turns(r));
+            }
             if cast {
                 e.insert(CastsShadow);
             }
@@ -1085,6 +1102,9 @@ impl Trees {
             }
             None => {
                 let mut e = commands.spawn((mesh, MeshMaterial3d(mat), t));
+                if let Some(r) = turning {
+                    e.insert(Turns(r));
+                }
                 if cast && kind != "treemesh" {
                     e.insert(CastsShadow);
                     if baked {

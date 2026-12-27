@@ -726,7 +726,7 @@ fn main() {
         .add_observer(graphics::no_indirect_drawing)
         .add_systems(PreUpdate, graphics::ui_in_gamma)
         .add_systems(PostUpdate, level::trim_cascades.after(bevy::light::SimulationLightSystems::UpdateDirectionalLightCascades).before(bevy::light::SimulationLightSystems::UpdateLightFrusta))
-        .add_systems(PostUpdate, (level::follow_sky, level::fade_trees, level::sway_trees, level::water_time, level::terrain_relief, grass::grow, level::shadow_casters, level::reflect_water, graphics::apply, graphics::render_scale).before(bevy::transform::TransformSystems::Propagate).before(bevy::camera::CameraUpdateSystems))
+        .add_systems(PostUpdate, (level::follow_sky, level::fade_trees, level::sway_trees, level::turn_statics, level::water_time, level::terrain_relief, grass::grow, level::shadow_casters, level::reflect_water, graphics::apply, graphics::render_scale).before(bevy::transform::TransformSystems::Propagate).before(bevy::camera::CameraUpdateSystems))
         .add_systems(PostUpdate, (graphics::taa_reset, graphics::dof, shadows::update, envmap::swap, heat::update).after(bevy::transform::TransformSystems::Propagate))
         .add_systems(Last, quit_now)
         .run();

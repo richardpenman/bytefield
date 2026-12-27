@@ -129,7 +129,8 @@ pub(super) fn sync(
                     // (its own moment, as a control point's flag: `setUserRandomStartTime`)
                     let wave = track.as_ref().filter(|t| skin.is_some() && t.1.1.is_empty()).zip(d.state.as_deref()).and_then(|(t, state)| skin::Looping::new(t.0.clone(), world.animations(), state, i as f32 * 0.37));
                     let track = track.as_ref().filter(|_| skin.is_some()).map(|t| t.1.clone());
-                    es.push(Shape { entity: e.id(), part: d.part, local, parachute: d.parachute, skin, first_person: d.first_person, spring: (d.template.clone(), d.instance), track, chute, wave, scroll, spin, cockpit: d.cockpit, compare: d.compare, dummy: d.dummy, wreck: d.wreck, fade, file: matches!(d.kind.as_str(), "standardmesh" | "animatedmesh").then(|| d.file.clone()) });
+                    let recoil = d.part.and_then(|k| v.weapons.iter().find(|(p, _)| *p == k)).and_then(|(_, w)| Recoil::of(&world.db, &w.template.name));
+                    es.push(Shape { entity: e.id(), part: d.part, local, parachute: d.parachute, skin, first_person: d.first_person, spring: (d.template.clone(), d.instance), track, chute, wave, scroll, spin, recoil, cockpit: d.cockpit, compare: d.compare, dummy: d.dummy, wreck: d.wreck, fade, file: matches!(d.kind.as_str(), "standardmesh" | "animatedmesh").then(|| d.file.clone()) });
                 }
             }
             shown.0.insert(i, (v.template.clone(), es));
@@ -184,11 +185,16 @@ pub(super) fn sync(
                 }
             });
             let wave_bones = s.wave.as_mut().map(|w| w.advance(TICK as f32).to_vec());
+            let back = match (&mut s.recoil, s.part) {
+                (Some(r), Some(k)) => v.weapons.iter().find(|(p, _)| *p == k).map_or(0.0, |(_, w)| r.advance(w.fire, TICK as f32)),
+                _ => 0.0,
+            };
             let s = &*s;
             let Ok((mut vis, mut shown_now, fp, frames_of)) = visuals.get_mut(s.entity) else { continue };
             vis.prev = vis.cur;
             vis.cur = match s.spin {
                 Some((w, angle)) => at(s.part, &spun(&s.local, &w, angle)),
+                None if back > 0.0 => at(s.part, &Mat4::from_pos_ypr([0.0, 0.0, -back as f64], [0.0; 3]).mul(&s.local)),
                 None => at(s.part, &s.local),
             };
             if let Some(d) = spring_offset(v, &s.spring.0, s.spring.1) {

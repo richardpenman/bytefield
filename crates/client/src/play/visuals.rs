@@ -29,6 +29,34 @@ pub(super) fn spun(local: &Mat4, w: &Wheel, angle: f32) -> Mat4 {
     local.mul(&back).mul(&Mat4::from_pos_ypr([0.0; 3], [0.0, angle.to_degrees() as f64, 0.0])).mul(&to)
 }
 
+/// A gun's barrel after a shot: `recoilSize` back along its own axis at once, then forward at `recoilSpeed`.
+// HYPOTHESIS: both in centimetres (and per second): 3 and 10 on most tanks, 15 on the T-34, 50 on the coastal gun, too much for
+// anything larger, and there 5 s to come forward, just its `reloadtime`; that it goes back in one tick is a guess too. Compare a coastal gun's shot from the side with the original.
+pub(super) struct Recoil {
+    size: f32,
+    speed: f32,
+    /// how far back it is, in metres
+    back: f32,
+    /// the gun's time to its next shot at the last tick: it only grows at a shot
+    wait: f32,
+}
+
+impl Recoil {
+    /// The recoil of the weapon `name`, when it has a size (the machine guns have only a speed).
+    pub(super) fn of(db: &bytefield_con::templates::TemplateDb, name: &str) -> Option<Recoil> {
+        let t = db.object_template(name)?;
+        let metres = |n: &str| Some(t.get(n)?.first()?.trim().parse::<f32>().ok()? / 100.0).filter(|v| *v > 0.0);
+        Some(Recoil { size: metres("recoilsize")?, speed: metres("recoilspeed")?, back: 0.0, wait: 0.0 })
+    }
+
+    /// One tick, `wait` the gun's time to its next shot now: how far back the barrel is.
+    pub(super) fn advance(&mut self, wait: f32, dt: f32) -> f32 {
+        self.back = if wait > self.wait { self.size } else { (self.back - self.speed * dt).max(0.0) };
+        self.wait = wait;
+        self.back
+    }
+}
+
 /// Where a wheel on a spring is from its rest, in the world: the collision moved it there
 /// in the last tick (the spring keeps minus that, `d_prev`, and puts it back the next one).
 pub(super) fn spring_offset(v: &bytefield_sim::mover::Vehicle, name: &str, instance: usize) -> Option<[f32; 3]> {

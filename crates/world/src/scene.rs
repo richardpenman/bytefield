@@ -72,6 +72,38 @@ pub struct Draw {
     pub world: Mat4,
     /// the instance it came from (index into [`TemplateDb::instances`])
     pub instance: usize,
+    /// it turns by itself (a windmill's wings)
+    pub turning: Option<Turning>,
+}
+
+/// A `RotationalBundle` with a `setContinousRotationSpeed` in a placed object: the windmill's wings and millstone, the
+/// watermill's wheel, the radar's aerial.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Turning {
+    /// the bundle's frame in the world, before it turns
+    frame: Mat4,
+    /// yaw/pitch/roll in degrees per second, as the vehicles' bundles take it (`craft.rs`)
+    // HYPOTHESIS: a placed object's bundle turns from the level's start and at the vehicles' rate; not measured in the original.
+    speed: [f64; 3],
+    /// from the bundle to the geometry
+    local: Mat4,
+}
+
+impl Turning {
+    /// Where the geometry is after `t` seconds.
+    pub fn at(&self, t: f64) -> Mat4 {
+        self.frame.mul(&Mat4::from_pos_ypr([0.0; 3], self.speed.map(|s| (s * t) % 360.0))).mul(&self.local)
+    }
+}
+
+/// A bundle's continuous speed, when it has one. An axis without a number is 0 (the radar's `15/0/`).
+fn continuous_speed(t: &Template) -> Option<[f64; 3]> {
+    if !t.kind.eq_ignore_ascii_case("rotationalbundle") {
+        return None;
+    }
+    let mut axes = t.get("continousrotationspeed")?.first()?.split('/').map(|a| crate::atof_prefix(a.trim()).unwrap_or(0.0));
+    let speed = [0; 3].map(|_| axes.next().unwrap_or(0.0));
+    (speed != [0.0; 3]).then_some(speed)
 }
 
 impl Draw {
@@ -160,7 +192,7 @@ pub fn team_flag(t: &Template) -> Option<((String, Mat4), Vec<(u32, String)>)> {
     Some((children(t).into_iter().next()?, teams))
 }
 
-fn expand(db: &TemplateDb, name: &str, world: Mat4, instance: usize, out: &mut Expansion, depth: usize) {
+fn expand(db: &TemplateDb, name: &str, world: Mat4, turning: Option<Turning>, instance: usize, out: &mut Expansion, depth: usize) {
     if depth > 16 {
         return;
     }
@@ -173,6 +205,8 @@ fn expand(db: &TemplateDb, name: &str, world: Mat4, instance: usize, out: &mut E
         out.effects.push((t.name.clone(), world, instance));
         return;
     }
+    // (one turning bundle inside another, in none of the data: the inner one's turn only)
+    let turning = continuous_speed(t).map(|speed| Turning { frame: world, speed, local: Mat4::IDENTITY }).or(turning);
     // `geometry null`: no mesh on purpose (DC_Sea_Rigs' control rooms), not a missing one
     if let Some(g) = t.get("geometry").and_then(|a| a.first()).filter(|g| !g.eq_ignore_ascii_case("null")) {
         match db.get("geometrytemplate", g) {
@@ -180,7 +214,8 @@ fn expand(db: &TemplateDb, name: &str, world: Mat4, instance: usize, out: &mut E
                 if let Some(file) = gt.get("file").and_then(|a| a.first()) {
                     // `GeometryTemplate.scale` (none in vanilla, some in DC), on this draw and not on the children
                     let k = gt.get("scale").and_then(|a| a.first()?.trim().parse::<f64>().ok()).filter(|k| *k > 0.0).unwrap_or(1.0);
-                    out.draws.push(Draw { mesh: file.replace('\\', "/"), kind: gt.kind.to_ascii_lowercase(), geometry: g.clone(), world: world.mul(&Mat4::from_scale([k; 3])), instance });
+                    let scale = Mat4::from_scale([k; 3]);
+                    out.draws.push(Draw { mesh: file.replace('\\', "/"), kind: gt.kind.to_ascii_lowercase(), geometry: g.clone(), world: world.mul(&scale), instance, turning: turning.map(|r| Turning { local: r.local.mul(&scale), ..r }) });
                 }
             }
             None => {
@@ -196,7 +231,7 @@ fn expand(db: &TemplateDb, name: &str, world: Mat4, instance: usize, out: &mut E
     }
     let lod = t.kind.eq_ignore_ascii_case("lodobject");
     for (child, local) in kids.iter().take(if lod { 1 } else { usize::MAX }) {
-        expand(db, child, world.mul(local), instance, out, depth + 1);
+        expand(db, child, world.mul(local), turning.map(|r| Turning { local: r.local.mul(local), ..r }), instance, out, depth + 1);
     }
 }
 
@@ -205,7 +240,7 @@ pub fn expand_level(db: &TemplateDb) -> Expansion {
     let mut out = Expansion::default();
     for (i, inst) in db.instances.iter().enumerate() {
         let Some(world) = instance_world(inst) else { continue };
-        expand(db, &inst.template, world, i, &mut out, 0);
+        expand(db, &inst.template, world, None, i, &mut out, 0);
     }
     out
 }
@@ -252,7 +287,7 @@ mod tests {
     #[test]
     fn a_lightmap_is_named_by_the_geometry_and_the_truncated_position() {
         // (El Alamein's `afr_house2_ste_m1_332-40-1958.tga`: 332.848/40.0523/1958.4)
-        let d = Draw { mesh: "x".into(), kind: "standardmesh".into(), geometry: "Afr_House2_ste_m1".into(), world: Mat4::from_pos_ypr([332.848, 40.0523, 1958.4], [89.856, 0.0, 0.06]), instance: 0 };
+        let d = Draw { mesh: "x".into(), kind: "standardmesh".into(), geometry: "Afr_House2_ste_m1".into(), world: Mat4::from_pos_ypr([332.848, 40.0523, 1958.4], [89.856, 0.0, 0.06]), instance: 0, turning: None };
         assert_eq!(d.lightmap(), "afr_house2_ste_m1_332-40-1958");
     }
 
@@ -280,5 +315,40 @@ mod tests {
         let p = [0.3, -1.0, 2.0];
         assert!(close(a.mul(&b).transform_point(p), a.transform_point(b.transform_point(p))));
         assert_eq!(Mat4::IDENTITY.mul(&a), a);
+    }
+
+    struct Mem(&'static str);
+    impl bytefield_con::ScriptFs for Mem {
+        fn read(&self, path: &str) -> Option<Vec<u8>> {
+            (path == "init.con").then(|| self.0.as_bytes().to_vec())
+        }
+    }
+
+    #[test]
+    fn a_mills_wings_turn_and_its_walls_do_not() {
+        let fs = Mem("GeometryTemplate.create StandardMesh g\n\
+            GeometryTemplate.file g\n\
+            ObjectTemplate.create SimpleObject blade\n\
+            ObjectTemplate.geometry g\n\
+            ObjectTemplate.create RotationalBundle wings\n\
+            ObjectTemplate.setContinousRotationSpeed 15/0/\n\
+            ObjectTemplate.addTemplate blade\n\
+            ObjectTemplate.setPosition 0/0/2\n\
+            ObjectTemplate.create Bundle mill\n\
+            ObjectTemplate.geometry g\n\
+            ObjectTemplate.addTemplate wings\n\
+            ObjectTemplate.setPosition 0/20/0\n\
+            Object.create mill\n\
+            Object.absolutePosition 100/0/0\n");
+        let mut it = bytefield_con::Interpreter::new(&fs, bytefield_con::templates::TemplateDb::default());
+        it.run_file("init.con", &[]);
+        let e = expand_level(&it.host);
+        assert_eq!(e.draws.len(), 2);
+        assert_eq!(e.draws[0].turning, None);
+        let blade = e.draws[1].turning.expect("under the wings");
+        // at the start where it is drawn at rest; after 6 s at 15 degrees a second a quarter turn (yaw: +z to +x)
+        assert!(close(blade.at(0.0).transform_point([0.0; 3]), [100.0, 20.0, 2.0]));
+        assert!(close(e.draws[1].world.transform_point([0.0; 3]), [100.0, 20.0, 2.0]));
+        assert!(close(blade.at(6.0).transform_point([0.0; 3]), [102.0, 20.0, 0.0]));
     }
 }
