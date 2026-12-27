@@ -121,10 +121,10 @@ pub fn wrap(font: &BmFont, text: &str, width: f32, scale: f32) -> Vec<String> {
         let mut line = String::new();
         for word in para.split(' ') {
             let longer = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
-            // (the original's measure, unscaled: where it breaks at 800×600; and drawn at another scale, where each part of a glyph is
-            // rounded on its own (`place`) and the line grows by up to a pixel or so a glyph, no wider than at 800×600 scaled: wrapped
-            // unscaled only, a line ran past the briefing's strip on a Mac)
-            let wider = lay_out(font, &longer).1 > width || place(font, &longer, scale).1 > place(font, &longer, 1.0).1.max(width) * scale;
+            // (the original's measure, unscaled; and the drawing itself, where each part of a glyph is rounded on its own (`place`) and a
+            // line can grow by 24 in 496 at 800×600: by the measure only, it ran past the briefing's strip. At 1024, where the original's
+            // breaks were seen, the two part ways in one of the game's 1334 long texts)
+            let wider = lay_out(font, &longer).1 > width || place(font, &longer, scale).1 > width * scale;
             if wider && !line.is_empty() {
                 out.push(std::mem::replace(&mut line, word.to_string()));
             } else {
@@ -290,17 +290,19 @@ mod tests {
         assert_eq!(super::place(&font, "MM", 1.3).1, 2.0 * (12.0 + 1.0));
     }
 
-    /// A line breaks where the original's does at 800×600, and where drawing it at another scale would make it wider than that,
-    /// scaled: at 1.5 an `o` of 4 + 1 is 6 + 2 pixels, not 7.5.
+    /// A line breaks where the original's does, and where drawing it would make it wider than the box: at 1.5 an `o` of 4 + 1 is
+    /// 6 + 2 pixels, not 7.5.
     #[test]
     fn a_line_breaks_where_its_drawing_would_be_too_wide() {
         let text = "header\r\n2\r\nx\r\n256\r\n256\r\n8\r\nglyphs\r\n2\r\n32\t0\t1\t2\t0\t0\t0\t1\t1\r\n111\t0\t4\t1\t5\t152\t10\t156\t15\r\n";
         let (glyphs, kerning) = super::parse(text).unwrap();
         let font = super::BmFont { image: Default::default(), glyphs, kerning, ascent: 7.0 };
         let text = "oooo oooo";
-        // 20 + 2 + 20 unscaled: whole at 800×600 in 42, as the original
-        assert_eq!(super::wrap(&font, text, 42.0, 1.0), [text]);
-        // at 1.5, 32 + 5 + 32 pixels where 800×600's 43 scaled is 64.5: broken
-        assert_eq!(super::wrap(&font, text, 42.0, 1.5), ["oooo", "oooo"]);
+        // 20 + 2 + 20 unscaled, but drawn 43 wide, a space with its width: whole in 43, broken in 42
+        assert_eq!(super::place(&font, text, 1.0).1, 43.0);
+        assert_eq!(super::wrap(&font, text, 43.0, 1.0), [text]);
+        assert_eq!(super::wrap(&font, text, 42.0, 1.0), ["oooo", "oooo"]);
+        // at 1.5, 32 + 5 + 32 pixels where 43 scaled is 64.5: broken
+        assert_eq!(super::wrap(&font, text, 43.0, 1.5), ["oooo", "oooo"]);
     }
 }
