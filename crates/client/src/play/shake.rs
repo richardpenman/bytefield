@@ -8,9 +8,12 @@ use bytefield_con::templates::TemplateDb;
 type Wave = [f32; 2];
 
 /// A state's shake (its layer 0): the turns, in degrees, and how long after a shot it lasts.
-// HYPOTHESIS: `setCameraShake<What> <layer> <size> <speed>` is size x sin(speed x time), in degrees and radians per second. The
-// sniper's rifle, raised, has speeds of 0.5 and 1.5, a slow breath in radians and nothing one would see in degrees; and the guns'
-// 700 to 900 are then a tremor faster than the frames. How to check: a capture of the original firing a mounted machine gun.
+// `setCameraShake<What> <layer> <size> <speed>` is size x sin(speed x time), in degrees and radians per second. Level 2: measured in
+// 57 frames of a video of the original, a mounted MG42 at Omaha Beach firing with the gun held still. The view turns by up to 0.43 of the
+// 0.5 of roll and as far as 0.25 of pitch and yaw go on its screen; it jumps nearly from end to end between frames 1/30 s
+// apart, which rules out degrees per second; and the three turns go together as those speeds have them (0.09 off, against 0.15 when
+// shuffled). The frame of a burst's first flash is still and the next is not: the time runs from the first shot. In a long burst the
+// frames of the later flashes are not still, so a shot does not start it again. It is over within 0.1 s of the last flash.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Shake {
     roll: Wave,
@@ -46,7 +49,7 @@ impl Shake {
         found.then_some(s)
     }
 
-    /// The turn of the camera `t` seconds into the round.
+    /// The turn of the camera `t` seconds after the first shot.
     pub(super) fn turn(&self, t: f64) -> Quat {
         let a = |w: Wave| (w[0] as f64 * (w[1] as f64 * t).sin()).to_radians() as f32;
         Quat::from_euler(EulerRot::YXZ, a(self.yaw), a(self.pitch), a(self.roll))
@@ -60,8 +63,8 @@ pub(super) struct Shaker {
     /// grows at a shot)
     seat: Option<(usize, usize)>,
     guns: Vec<(usize, Shake, f32)>,
-    /// what shakes now, and what is left of it, s
-    now: Option<(Shake, f32)>,
+    /// what shakes now, what is left of it and how long it has, s
+    now: Option<(Shake, f32, f64)>,
 }
 
 impl Shaker {
@@ -85,12 +88,14 @@ impl Shaker {
         }
         for (n, shake, wait) in &mut self.guns {
             let Some((_, w)) = v.weapons.get(*n) else { continue };
-            self.now = shot(wait, w.fire).then_some((*shake, shake.lasts)).or(self.now);
+            if shot(wait, w.fire) {
+                self.now = Some((*shake, shake.lasts, self.now.map_or(0.0, |n| n.2)));
+            }
         }
-        let (shake, left) = self.now?;
-        self.now = (left > dt).then_some((shake, left - dt));
+        let (shake, left, since) = self.now?;
+        self.now = (left > dt).then_some((shake, left - dt, since + dt as f64));
         // (not from outside: the original's third person is not known to)
-        (!g.third_person).then(|| shake.turn(sim.clock.time + g.alpha as f64 * TICK))
+        (!g.third_person).then(|| shake.turn(since))
     }
 }
 
