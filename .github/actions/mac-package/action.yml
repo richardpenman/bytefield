@@ -1,0 +1,33 @@
+name: macOS package
+description: Builds the macOS package, for Intel and Apple silicon, and adds it to a release
+inputs:
+  tag:
+    description: The release's tag
+    required: true
+  token:
+    description: A token that may write the release
+    required: true
+outputs:
+  done:
+    description: "yes once the package is in the release"
+    value: ${{ steps.upload.outputs.done }}
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: aarch64-apple-darwin, x86_64-apple-darwin
+    - uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: mac-package
+    - shell: bash
+      run: scripts/package-macos dist
+    - id: upload
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        GH_REPO: ${{ github.repository }}
+        TAG: ${{ inputs.tag }}
+      run: |
+        gh release upload "$TAG" dist/bytefield-* --clobber
+        echo "done=yes" >> "$GITHUB_OUTPUT"

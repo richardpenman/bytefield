@@ -8,7 +8,8 @@
 # straight to the gh-pages branch, whose one commit is replaced. GitHub's own deployment leaves an artifact of some 30 MB for
 # a day: the older ones are deleted after each publishing. The compiler's cache has an allowance of its own (10 GB a
 # repository, the oldest thrown out) and is kept for main alone. The packages go straight from each machine to a draft
-# release, whose files do not count either; it is published when the three are done, and the newest five are kept.
+# release, whose files do not count either; it is published when Linux's and Windows's are done, the Mac's joining it when it
+# can, and the newest five are kept.
 name: pages
 on:
   push:
@@ -116,8 +117,6 @@ jobs:
         include:
           - { os: ubuntu-latest, system: linux }
           - { os: windows-latest, system: windows }
-          # (an Intel one, which builds for both: twice GitHub had no Apple silicon one free, and gave the job up after 15 minutes)
-          - { os: macos-15-intel, system: macos }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     permissions:
@@ -128,8 +127,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.system == 'macos' && 'aarch64-apple-darwin, x86_64-apple-darwin' || '' }}
       - uses: Swatinem/rust-cache@v2
       # linked against glibc 2.31 with zig, so that it runs on older distributions than the runner's
       - if: matrix.system == 'linux'
@@ -144,9 +141,83 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: gh release upload "${{ needs.draft.outputs.tag }}" dist/bytefield-* --clobber
+  # The macOS package, on whichever Mac GitHub has: with none free it gives a job up after 15 minutes, which is no fault of the commit.
+  # Each kind builds for both, and the next is tried only when there was none. The release does not wait for them: the package joins it when it is done.
+  mac:
+    needs: draft
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    continue-on-error: true
+    permissions:
+      contents: write
+    outputs:
+      got: ${{ steps.got.outputs.got }}
+      done: ${{ steps.package.outputs.done }}
+    steps:
+      - id: got
+        run: echo "got=yes" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+      - id: package
+        uses: ./.github/actions/mac-package
+        with:
+          tag: ${{ needs.draft.outputs.tag }}
+          token: ${{ github.token }}
+  mac-2:
+    needs: [draft, mac]
+    if: ${{ !cancelled() && needs.draft.result == 'success' && needs.mac.outputs.got != 'yes' }}
+    runs-on: macos-latest
+    timeout-minutes: 90
+    continue-on-error: true
+    permissions:
+      contents: write
+    outputs:
+      got: ${{ steps.got.outputs.got }}
+      done: ${{ steps.package.outputs.done }}
+    steps:
+      - id: got
+        run: echo "got=yes" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+      - id: package
+        uses: ./.github/actions/mac-package
+        with:
+          tag: ${{ needs.draft.outputs.tag }}
+          token: ${{ github.token }}
+  mac-3:
+    needs: [draft, mac, mac-2]
+    if: ${{ !cancelled() && needs.draft.result == 'success' && needs.mac.outputs.got != 'yes' && needs.mac-2.outputs.got != 'yes' }}
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    continue-on-error: true
+    permissions:
+      contents: write
+    outputs:
+      got: ${{ steps.got.outputs.got }}
+      done: ${{ steps.package.outputs.done }}
+    steps:
+      - id: got
+        run: echo "got=yes" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+      - id: package
+        uses: ./.github/actions/mac-package
+        with:
+          tag: ${{ needs.draft.outputs.tag }}
+          token: ${{ github.token }}
+  # A Mac that was there and did not build it is an error to see; none there is only told.
+  mac-result:
+    needs: [draft, mac, mac-2, mac-3]
+    if: ${{ !cancelled() && needs.draft.result == 'success' }}
+    runs-on: ubuntu-latest
+    env:
+      GOT: ${{ needs.mac.outputs.got }}${{ needs.mac-2.outputs.got }}${{ needs.mac-3.outputs.got }}
+      DONE: ${{ needs.mac.outputs.done }}${{ needs.mac-2.outputs.done }}${{ needs.mac-3.outputs.done }}
+    steps:
+      - run: |
+          if [ -n "$DONE" ]; then echo "the macOS package is in the release"
+          elif [ -n "$GOT" ]; then echo "::error::the macOS package did not build"; exit 1
+          else echo "::warning::GitHub had no Mac free: this build has no macOS package"; fi
   release:
     needs: [draft, package]
-    # (with what there is: GitHub had no Mac free for the first of these. Running the failed job again adds its package)
+    # (with what there is: running a failed job again adds its package)
     if: ${{ !cancelled() && needs.draft.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
