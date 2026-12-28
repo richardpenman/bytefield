@@ -622,6 +622,22 @@ impl<'s> BotView<'s, '_> {
         (0..self.sim.vehicles.len()).filter_map(|j| self.vehicle(j)).collect()
     }
 
+    /// The nearest supply depot within `within` m that has rounds for what it carries in `slot`: its place, its radius and how far it is, m
+    /// (the ammo boxes stand in plain sight, and the map's do not move).
+    pub fn ammo_depot(&self, slot: usize, within: f32) -> Option<([f32; 3], f32, f32)> {
+        let s = self.sim;
+        let k = self.me.items.iter().position(|i| i.0 == slot)?;
+        let m = s.players.get(self.me.player)?.soldier.and_then(|i| s.vehicles.get(i))?.soldier()?;
+        let kind = m.weapon.iter().chain(m.stowed.iter()).nth(k)?.template.ammo_type;
+        let gives = |d: &crate::supply::Depot| d.template.ammo.iter().zip(&d.stock).any(|(a, left)| a.ammo_type == kind && *left != 0.0);
+        s.depots
+            .iter()
+            .filter(|d| d.template.soldiers && !d.on_projectile && d.serves(self.me.team) && gives(d))
+            .map(|d| (d.pos, d.template.radius, (d.pos[0] - self.me.pos[0]).hypot(d.pos[2] - self.me.pos[2])))
+            .filter(|d| d.2 < within)
+            .min_by(|a, b| a.2.total_cmp(&b.2))
+    }
+
     /// The throttle that lifts vehicle `j` straight up, as whoever flies it learns ([`VehicleClass::lift_throttle`]); 0 for none.
     pub fn lift(&self, j: usize) -> f32 {
         self.sim.vehicles.get(j).map_or(0.0, VehicleClass::lift_throttle)
@@ -915,7 +931,9 @@ impl<'w> crate::Sim<'w> {
         vec![
             (crate::soldier::axis::YAW, 0.0),
             (crate::soldier::axis::THROTTLE, if near || yaw.abs() > 60.0 { 0.0 } else if d2t < 25.0 { 0.5 } else { 1.0 }),
-            (crate::soldier::axis::MOUSE_X, (yaw / TURN).clamp(-10.0, 10.0)),
+            // (a part of the error a step, as the bots' other turns: the view turns twice as far for a unit as [`TURN`] says, and asking for
+            // it all it overshot by as much again, and swung from side to side on the spot)
+            (crate::soldier::axis::MOUSE_X, (crate::bots::body::TURN * yaw / TURN).clamp(-10.0, 10.0)),
             (crate::soldier::axis::MOUSE_Y, 0.0),
             (crate::soldier::axis::FIRE, 0.0),
             (crate::soldier::axis::ACTION, 0.0),

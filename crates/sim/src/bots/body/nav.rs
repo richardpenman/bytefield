@@ -176,7 +176,8 @@ pub struct MeshNav {
 /// time, up to [`BLOCKED_MAX`] times; two within [`BLOCKED_SAME_M`] are one; a map keeps [`BLOCKED_SPOTS`] at most.
 const BLOCKED_R: f32 = 1.0;
 const BLOCKED_COST_M: f32 = 20.0;
-const BLOCKED_MAX: u32 = 3;
+// (a round of 60 m was not enough: where the way round was longer the same wall was asked of them again and again)
+const BLOCKED_MAX: u32 = 10;
 const BLOCKED_SAME_M: f32 = 1.0;
 const BLOCKED_SPOTS: usize = 512;
 

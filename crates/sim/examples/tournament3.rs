@@ -1,5 +1,5 @@
 //! A windowless tournament of minds, with the sides swapped:
-//!   tournament3 <game> [--a <mind>] [--b <mind>] --maps mod:Level,mod:Level,… --seeds N --minutes M --players P --out <dir> [--first-seed F] [--mode conquest] [--threads T] [--twin] [--split] [--events]
+//!   tournament3 <game> [--a <mind>] [--b <mind>] --maps mod:Level,mod:Level,… --seeds N --minutes M --players P --out <dir> [--first-seed F] [--mode conquest] [--threads T] [--twin] [--split] [--events] [--odd]
 //! Without `--a` or `--b`, both minds are bots .
 //! Per map and seed, two rounds with the same seed: A on side 1 and B on side 2, and the other way round (the map's bias cancels out).
 //! With the same mind on both sides (`--a X --b X`) the two rounds come out identical (the sim is deterministic): just one per
@@ -18,6 +18,8 @@
 //! `levers` and `params`, `bytefield_sim::bots::params`): a candidate of the learning loop is a side file.
 //! `--events`: also `<out>/events/<round>.json`, beside each round's JSON, the round's events with their place
 //! (`bytefield_sim::round_events`: deaths, vehicles lost, flags taken, arrivals at flags, presence per cell); the round is the same.
+//! `--odd`: also `<out>/odd/<round>.json`, what looks odd in how the bots move (`bytefield_sim::odd`: weapons changed again and
+//! again, hopping on the spot, the aim flicked about, enemies in sight not fired at...), each with its time, place and bot.
 //! Minds: those of `mind_of` (below; `none` is the plain bot the sim brings).
 use bytefield_sim::bot_api::MindMaker;
 use bytefield_sim::quality::Meter;
@@ -56,6 +58,8 @@ struct Job {
     specs: (String, String),
     /// also each round's events with their place (`--events`)
     events: bool,
+    /// also what looks odd in how the bots move (`--odd`)
+    odd: bool,
 }
 
 /// A bot's numbers in the round, for `--split` (one per second).
@@ -95,7 +99,7 @@ fn split_halves(s: &bytefield_sim::Sim, seed: u64, swap: bool) -> Vec<bool> {
 /// What `--twin` mixes into B's mind seed.
 const TWIN_SALT: u64 = 0x7417_0000_0000_0001;
 
-fn round(j: &Job) -> (serde_json::Value, Option<serde_json::Value>) {
+fn round(j: &Job) -> (serde_json::Value, Option<serde_json::Value>, Option<serde_json::Value>) {
     let w = bytefield_sim::World::load(&j.game, &j.modname, &j.level, &j.mode).expect("world");
     let mut s = bytefield_sim::Sim::new(&w, 1.0 / 30.0);
     s.round.playing = true;
@@ -131,6 +135,7 @@ fn round(j: &Job) -> (serde_json::Value, Option<serde_json::Value>) {
     let mut flag_team: Vec<u32> = s.modes.conquest.as_ref().map_or(Vec::new(), |c| c.points.iter().map(|p| p.team).collect());
     let mut meter = Meter::new();
     let mut events = j.events.then(bytefield_sim::round_events::RoundEvents::new);
+    let mut odd = j.odd.then(bytefield_sim::odd::Watcher::default);
     meter.b21_off = bytefield_sim::bots::body::MapProfile::de(&j.level).enter_wait > 0.0;
     let steps = (j.minutes * 60.0 * 30.0) as u64;
     for _ in 0..steps {
@@ -138,6 +143,9 @@ fn round(j: &Job) -> (serde_json::Value, Option<serde_json::Value>) {
         meter.step(&s);
         if let Some(e) = events.as_mut() {
             e.step(&s);
+        }
+        if let Some(o) = odd.as_mut() {
+            o.step(&s);
         }
         if j.split && s.clock.steps % 30 == 0 {
             count(&s, &mut tally, &mut flag_team);
@@ -182,7 +190,7 @@ fn round(j: &Job) -> (serde_json::Value, Option<serde_json::Value>) {
         "meter": meter.finish(),
         "bots": if j.split { bots_json(&s, &tally, halves.get().map(|v| v.as_slice()).unwrap_or(&[])) } else { serde_json::Value::Null },
     });
-    (r, events)
+    (r, events, odd.map(|o| o.finish()))
 }
 
 /// One second of `--split`'s tally.
@@ -234,7 +242,7 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     let opt = |k: &str| a.iter().position(|x| x == k).and_then(|i| a.get(i + 1)).map(|s| s.as_str());
     let (Some(game), Some(maps), Some(out)) = (a.get(1).filter(|g| !g.starts_with("--")), opt("--maps"), opt("--out")) else {
-        eprintln!("tournament3 <game> [--a <mind>] [--b <mind>] --maps mod:Level,… --seeds N --minutes M --players P --out <dir> [--first-seed F] [--mode conquest] [--threads T] [--twin] [--split] [--events]");
+        eprintln!("tournament3 <game> [--a <mind>] [--b <mind>] --maps mod:Level,… --seeds N --minutes M --players P --out <dir> [--first-seed F] [--mode conquest] [--threads T] [--twin] [--split] [--events] [--odd]");
         std::process::exit(2);
     };
     // (a mind that is not named is `bots`; `none` leaves the plain bot; a `.toml` is a side's parameter file)
@@ -262,6 +270,7 @@ fn main() {
     }
     let split = a.iter().any(|x| x == "--split");
     let events = a.iter().any(|x| x == "--events");
+    let odd = a.iter().any(|x| x == "--odd");
     if split && (reference_ai || !bytefield_sim::bots::is_name(mind_a) || !bytefield_sim::bots::is_name(mind_b)) {
         eprintln!("--split is for two bots minds");
         std::process::exit(2);
@@ -298,6 +307,7 @@ fn main() {
                     split,
                     specs: (spec_a.to_string(), spec_b.to_string()),
                     events,
+                    odd,
                 });
             }
         }
@@ -320,13 +330,14 @@ fn main() {
                     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| round(j)));
                     let _g = stdout.lock().unwrap();
                     match r {
-                        Ok((r, ev)) => {
+                        Ok((r, ev, odd)) => {
                             let (m, rs) = (&r["meta"], &r["summary"]);
                             let stem = format!("{}_{}_s{}_l{}", j.modname, j.level, j.seed, j.side_a);
                             std::fs::write(Path::new(&*out).join(format!("{stem}.json")), serde_json::to_string_pretty(&r).unwrap()).unwrap();
-                            if let Some(ev) = ev {
+                            for (folder, ev) in [("events", ev), ("odd", odd)] {
+                                let Some(ev) = ev else { continue };
                                 // (in a folder of their own: the round's JSON and what globs `<out>/*.json` stay as they were)
-                                let dir = Path::new(&*out).join("events");
+                                let dir = Path::new(&*out).join(folder);
                                 std::fs::create_dir_all(&dir).unwrap();
                                 std::fs::write(dir.join(format!("{stem}.json")), serde_json::to_string(&ev).unwrap()).unwrap();
                             }

@@ -86,6 +86,15 @@ fn the_utility_table_chooses_what_a_player_would_do() {
         assert_eq!(best(&Situation { enemy_m: Some(25.0), enemies_seen: 1, ..medic }), Action::Fight, "with an enemy on top, fights first");
         // engineer with a damaged vehicle of its own at hand
     assert_eq!(best(&Situation { damaged_m: Some(30.0), ..calm }), Action::Repair);
+        // no round left: to the ammo box, with the enemy near too; with the pistol still loaded, only with nobody in sight
+    let dry = Situation { ammo: (0, 0), dry: true, depot_m: Some(60.0), ..calm };
+    assert_eq!(best(&dry), Action::Rearm);
+    assert_eq!(best(&Situation { enemy_m: Some(16.0), enemies_seen: 1, ..dry }), Action::Rearm);
+    let pistol = Situation { dry: false, ..dry };
+    assert_eq!(best(&pistol), Action::Rearm);
+    assert_eq!(best(&Situation { enemy_m: Some(16.0), enemies_seen: 1, ..pistol }), Action::Fight);
+    assert_eq!(best(&Situation { depot_m: None, ..dry }), Action::GoToGoal, "no box near");
+    assert_eq!(best(&Situation { urgent: true, ..dry }), Action::GoToGoal);
         // in a vehicle none of this
     assert_eq!(best(&Situation { on_foot: false, ..wounded }), Action::GoToGoal);
 }
