@@ -206,9 +206,11 @@ pub(super) fn camera(
     }
 }
 
-/// The cross over a sniper's scope (`setSniperSight`), and its lines' width, px.
-const SIGHT_LINE: Color = Color::srgba(0.0, 0.0, 0.0, 0.85);
-const SIGHT_LINE_PX: f32 = 2.0;
+/// The sight over a sniper's scope (`setSniperSight`), as the pieces' left, top, width and height on the original's screen of
+/// 800 x 600: a dot in the middle, a line to it from each side and one from below, all black, none from above. Level 2: measured
+/// in a frame of a video of the original on Wake, where each stops short of the dot, 16 at the sides and 12 below.
+// (there the dot is half a unit left of and under the middle; here it is on it, where the round goes)
+const SIGHT: [[f32; 4]; 4] = [[399.5, 299.5, 1.0, 1.0], [0.0, 299.5, 383.5, 1.0], [416.5, 299.5, 383.5, 1.0], [399.5, 312.5, 1.0, 287.5]];
 
 /// The scope's picture: made once (its texture from `menu/texture/<icon>`, as wide as a 4:3
 /// screen as high as ours, black on both sides), shown while zoomed with a scope. (The `.dds` of
@@ -235,17 +237,25 @@ pub(super) fn scope(mut commands: Commands, g: Res<Game>, mut images: ResMut<Ass
             .with_children(|c| {
                 c.spawn(black());
                 // drawn over a 4:3 screen in the original: its circle is round so stretched
-                c.spawn((ImageNode { image: handle, image_mode: bevy::ui::widget::NodeImageMode::Stretch, ..default() }, Node { height: Val::Percent(100.0), aspect_ratio: Some(4.0 / 3.0), ..default() }));
+                let picture = (ImageNode { image: handle, image_mode: bevy::ui::widget::NodeImageMode::Stretch, ..default() }, Node { height: Val::Percent(100.0), aspect_ratio: Some(4.0 / 3.0), ..default() });
+                // (the picture is the tube alone, its middle clear: the sight is drawn over it)
+                c.spawn(picture).with_children(|c| {
+                    for [x, y, w, h] in SIGHT.into_iter().filter(|_| sight) {
+                        let node = Node {
+                            position_type: PositionType::Absolute,
+                            left: Val::Percent(x / 8.0),
+                            top: Val::Percent(y / 6.0),
+                            width: Val::Percent(w / 8.0),
+                            height: Val::Percent(h / 6.0),
+                            // (on a small window too)
+                            min_width: Val::Px(1.0),
+                            min_height: Val::Px(1.0),
+                            ..default()
+                        };
+                        c.spawn((node, BackgroundColor(Color::BLACK)));
+                    }
+                });
                 c.spawn(black());
-                // the sight's cross: the picture is the tube alone, its middle clear, so `setSniperSight` must draw it.
-                // HYPOTHESIS: how it looks, a thin black cross from edge to edge, as the original draws over the binoculars'
-                // picture (`artview`). How to check: a capture of the original zoomed with a sniper's rifle.
-                if sight {
-                    let line = |node: Node| (Node { position_type: PositionType::Absolute, ..node }, BackgroundColor(SIGHT_LINE));
-                    let back = UiRect { left: Val::Px(-0.5 * SIGHT_LINE_PX), top: Val::Px(-0.5 * SIGHT_LINE_PX), ..default() };
-                    c.spawn(line(Node { left: Val::Percent(50.0), width: Val::Px(SIGHT_LINE_PX), height: Val::Percent(100.0), margin: UiRect { top: Val::ZERO, ..back }, ..default() }));
-                    c.spawn(line(Node { top: Val::Percent(50.0), height: Val::Px(SIGHT_LINE_PX), width: Val::Percent(100.0), margin: UiRect { left: Val::ZERO, ..back }, ..default() }));
-                }
             });
         return;
     }
