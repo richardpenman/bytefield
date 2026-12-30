@@ -33,10 +33,13 @@ impl Individual {
         }
         self.health = me.health;
         // B14: with no target and nothing to react to, it turns to an enemy shot heard near (a person looks where the shooting is)
-        if self.settings.heard && target.is_none() && self.reaction.is_none_or(|r| t >= r.0 + HEARD_CALM_S) && !command.urgent && t >= self.heard_t
+        // (nor while it watches for one it has just lost from sight. The rest between two is counted from the last one it turned to, not from
+        // `reaction`, which a glimpse of an enemy clears: in Berlin's streets it swung to a sound and back several times a second)
+        if self.settings.heard && target.is_none() && self.reaction.is_none_or(|r| t >= r.0 + HEARD_CALM_S) && t >= self.heard_calm && self.body.shooter().lost.is_none() && !command.urgent && t >= self.heard_t
             && let Some(e) = { self.heard_t = t + 0.25; enemy_heard(v, HEARD_TURN_M, HEARD_RECENT_S) }
         {
             self.reaction = Some((t + HEARD_TURN_S, Some(e), 1.0, Reaction::Heard));
+            self.heard_calm = t + HEARD_TURN_S + HEARD_CALM_S;
         }
         let others = v.others();
         self.look(v, &others, command);

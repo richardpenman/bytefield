@@ -21,6 +21,10 @@ const HEALTH_DAMAGED: f32 = 0.9;
 /// Seconds it spends on a task, and how long it waits before looking for another.
 const TASK_TIME: f64 = 25.0;
 const TASK_REST: f64 = 6.0;
+/// bots: the way to it is straight, without a path: held up this long, its hops spent, it leaves whoever it is, and for this long goes to
+/// somebody else, s (medics jumped at the sandbags and low walls between them and the wounded for the whole [`TASK_TIME`], in every round).
+const HELD_UP_S: f64 = 4.0;
+const NOT_AGAIN_S: f64 = 30.0;
 
 /// What fraction of those radii it looks at where the fighting is close.
 const CITY_SCALE: f32 = 0.6;
@@ -44,6 +48,8 @@ pub struct Trade {
     pub task: Option<Task>,
     pub task_since: f64,
     pub find_task: f64,
+    /// bots: the wounded mate it could not get to, and until when it does not go to them again
+    pub out_of_reach: Option<(usize, f64)>,
     /// who it has been asked to heal (bots: the wounded mate it is heading to), before anyone else; if closer than [`REQUEST_RADIUS`]
     pub heal: Option<usize>,
     /// the vehicle it has been asked to repair (bots: one with a crew and little health), before any other
@@ -66,6 +72,7 @@ impl Trade {
             return None;
         }
         let me = &v.me;
+        let reached = |j: usize| self.out_of_reach.is_none_or(|(k, until)| k != j || v.time >= until);
         if self.task.is_none() {
             if v.time < self.find_task {
                 return None;
@@ -74,7 +81,7 @@ impl Trade {
             // (in a city the fighting is close and there is no time: only whoever is beside it)
             let scale = if profile.insists { 1.0 } else { CITY_SCALE };
             let near = |p: [f32; 3], r: f32| dist3(p, me.pos) < r * scale;
-            let wounded = medkit.and_then(|_| others.iter().filter(|o| o.team == me.team && !o.in_vehicle && o.health.is_some_and(|h| h < HEALTH_WOUNDED) && near(o.pos, WOUNDED_RADIUS)).min_by(|a, b| dist3(a.pos, me.pos).total_cmp(&dist3(b.pos, me.pos)).then(a.player.cmp(&b.player))).filter(|o| !v.hidden(me.eye, [o.pos[0], o.pos[1] + CHEST, o.pos[2]])).map(|o| Task::Wounded(o.player)));
+            let wounded = medkit.and_then(|_| others.iter().filter(|o| o.team == me.team && !o.in_vehicle && o.health.is_some_and(|h| h < HEALTH_WOUNDED) && near(o.pos, WOUNDED_RADIUS) && reached(o.player)).min_by(|a, b| dist3(a.pos, me.pos).total_cmp(&dist3(b.pos, me.pos)).then(a.player.cmp(&b.player))).filter(|o| !v.hidden(me.eye, [o.pos[0], o.pos[1] + CHEST, o.pos[2]])).map(|o| Task::Wounded(o.player)));
             let own_one = medkit.filter(|_| me.health < HEALTH_OWN).map(|_| Task::Yo);
             let vehicle = wrench.and_then(|_| {
                 v.vehicles()
@@ -86,7 +93,7 @@ impl Trade {
                     .map(|c| Task::VehicleKind(c.vehicle))
             });
             // what it has been asked for goes first
-            let request_h = self.heal.zip(medkit).and_then(|(j, _)| others.iter().find(|o| o.player == j && o.team == me.team && !o.in_vehicle && o.health.is_some_and(|h| h < HEALTH_WOUNDED) && dist3(o.pos, me.pos) < REQUEST_RADIUS)).filter(|o| !v.hidden(me.eye, [o.pos[0], o.pos[1] + CHEST, o.pos[2]])).map(|o| Task::Wounded(o.player));
+            let request_h = self.heal.zip(medkit).filter(|(j, _)| reached(*j)).and_then(|(j, _)| others.iter().find(|o| o.player == j && o.team == me.team && !o.in_vehicle && o.health.is_some_and(|h| h < HEALTH_WOUNDED) && dist3(o.pos, me.pos) < REQUEST_RADIUS)).filter(|o| !v.hidden(me.eye, [o.pos[0], o.pos[1] + CHEST, o.pos[2]])).map(|o| Task::Wounded(o.player));
             let request_v = self.repair.zip(wrench).and_then(|(j, _)| v.vehicle(j)).filter(|c| (c.team == 0 || c.team == me.team) && c.health > 0.0 && c.health < HEALTH_DAMAGED && dist3(c.pos, me.pos) < REQUEST_RADIUS + c.radius).map(|c| Task::VehicleKind(c.vehicle));
             self.task = request_h.or(request_v).or(wounded).or(own_one).or(vehicle);
             self.task?;
@@ -122,8 +129,16 @@ impl Trade {
         if dist3(spot, me.pos) > a {
             let walks = g.abs() < 60.0 && no_fall(v, me.pos, [me.pos[0] + d[0].clamp(-8.0, 8.0), me.pos[2] + d[1].clamp(-8.0, 8.0)]);
             axes.push((axis::THROTTLE, walks as i32 as f32));
-            if cam.vehicle_jam(v, me.pos) > 2.0 {
+            let jam = cam.vehicle_jam(v, me.pos);
+            if jam > 2.0 && (!cam.seeks_way_out || cam.hops.hop(v.time, me.pos)) {
                 axes.push((axis::ACTION, 1.0));
+            } else if jam > HELD_UP_S {
+                match e {
+                    Task::Wounded(j) => self.out_of_reach = Some((j, v.time + NOT_AGAIN_S)),
+                    Task::VehicleKind(j) => vetoed.push(j),
+                    Task::Yo => {}
+                }
+                return self.finish_task(v, shooter);
             }
             return Some(axes);
         }

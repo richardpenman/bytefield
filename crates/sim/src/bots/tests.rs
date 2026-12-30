@@ -417,7 +417,7 @@ fn armour_leaves_out_the_tank_driver_and_keeps_the_exposed_gunner() {
 #[test]
 fn fov_takes_those_ahead_and_recall_watches_the_lost_one() {
     use crate::bot_api::Other;
-    use crate::bots::body::shooter::{Shooter, RECALL_S};
+    use crate::bots::body::shooter::{Shooter, RECALL_FAR_S, RECALL_M, RECALL_S};
     if !has_data() {
         return;
     }
@@ -480,7 +480,18 @@ fn fov_takes_those_ahead_and_recall_watches_the_lost_one() {
     let led = [(watch[0] - last[0]) * fz - (watch[2] - last[2]) * fx, 0.0];
     assert!(led[0] > 0.5 && led[0] < 3.0, "led along its motion (3 m/s for 0.5 s): {led:?}");
     assert!(sh.recall(&v, &[]).is_none(), "dead: not watched for");
-    sh.lost = Some(crate::bots::body::shooter::Lost { player: 50, at: last, velocity: [0.0; 3], t: 0.4 });
+    sh.lost = Some(crate::bots::body::shooter::Lost { player: 50, at: last, velocity: [0.0; 3], t: 0.4, watch: RECALL_S });
     v.time = 0.4 + RECALL_S;
     assert!(sh.recall(&v, std::slice::from_ref(&him)).is_none(), "after a while, forgotten");
+    // one lost farther off is watched too, but not for as long
+    let mut sh = Shooter::default();
+    sh.fps.recall = true;
+    let him = enemy(50, RECALL_M + 15.0);
+    v.time = 10.0;
+    sh.see(&v, &mut rng, eye, 150.0, std::slice::from_ref(&him));
+    v.time = 10.3;
+    sh.see(&v, &mut rng, eye, 150.0, &[]);
+    assert!(sh.recall(&v, std::slice::from_ref(&him)).is_some(), "it does not turn away at once");
+    v.time = 10.31 + RECALL_FAR_S;
+    assert!(sh.recall(&v, std::slice::from_ref(&him)).is_none());
 }

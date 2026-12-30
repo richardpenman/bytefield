@@ -142,10 +142,12 @@ pub const FOV_FAR_M: f32 = 60.0;
 /// `bots:fov`: an enemy this near is noticed wherever he is (his steps, his body against it), m.
 pub const FOV_TOUCH_M: f32 = 2.5;
 /// `bots:recall`: how long a target lost from sight is watched for where it was, s; how far ahead along its last motion it is
-/// expected, at most, s; and how far off it may have been lost, m (one lost far away is not watched).
+/// expected, at most, s; and how far off it may have been lost, m. One lost farther off is watched only this long, s: enough for one that
+/// goes in and out of sight, at which it turned to its path and back again and again.
 pub const RECALL_S: f64 = 3.0;
 pub const RECALL_LEAD_S: f32 = 0.8;
 pub const RECALL_M: f32 = 40.0;
+pub const RECALL_FAR_S: f64 = 1.2;
 
 /// `bots:fov`: whether `at`, `d` metres away, is within the field of view of one looking along `forward` from `eye`.
 pub fn in_fov(forward: [f32; 3], eye: [f32; 3], at: [f32; 3], d: f32) -> bool {
@@ -154,13 +156,15 @@ pub fn in_fov(forward: [f32; 3], eye: [f32; 3], at: [f32; 3], d: f32) -> bool {
     d < FOV_TOUCH_M || angle_between(forward, [at[0] - eye[0], at[2] - eye[2]]).abs() <= half
 }
 
-/// `bots:recall`: a target lost from sight: who, where it was last seen (its chest), how it was moving (m/s) and when.
+/// `bots:recall`: a target lost from sight: who, where it was last seen (its chest), how it was moving (m/s), when, and how long it is
+/// watched for, s.
 #[derive(Clone, Copy, Debug)]
 pub struct Lost {
     pub player: usize,
     pub at: [f32; 3],
     pub velocity: [f32; 3],
     pub t: f64,
+    pub watch: f64,
 }
 
 /// `bots:friend-gate`: a mate within this of the line blocks it, m, plus [`FRIEND_SPREAD`] per metre along it.
@@ -464,11 +468,11 @@ impl Shooter {
     }
 
     /// `bots:recall`: where to watch for the target it lost from sight (where it was, led by its last motion for up to
-    /// [`RECALL_LEAD_S`]), while it is watched for; `None` once [`RECALL_S`] have passed or he is dead.
+    /// [`RECALL_LEAD_S`]), while it is watched for; `None` once [`Lost::watch`] has passed or he is dead.
     pub fn recall(&mut self, v: &BotView, others: &[Other]) -> Option<[f32; 3]> {
         let l = self.lost?;
         let age = v.time - l.t;
-        if age >= RECALL_S || !others.iter().any(|o| o.player == l.player) {
+        if age >= l.watch || !others.iter().any(|o| o.player == l.player) {
             self.lost = None;
             return None;
         }
@@ -625,9 +629,9 @@ impl Shooter {
                 // (`bots:recall`: lost from sight; [`Self::recall`] checks he is still alive)
                 if self.fps.recall
                     && let Some(b) = self.target
-                    && b.2 < RECALL_M
                 {
-                    self.lost = Some(Lost { player: b.0, at: b.1, velocity: self.velocity, t: v.time });
+                    let watch = if b.2 < RECALL_M { RECALL_S } else { RECALL_FAR_S };
+                    self.lost = Some(Lost { player: b.0, at: b.1, velocity: self.velocity, t: v.time, watch });
                     self.recalls[0] += 1;
                 }
                 self.target = None;

@@ -744,6 +744,8 @@ pub struct Individual {
     straight_seat: Option<usize>,
     /// when it next listens for a shot to turn to (four times a second)
     heard_t: f64,
+    /// it does not turn to another before this
+    heard_calm: f64,
     /// the fixed gun it goes to and since when; when it next looks for one; the guns it gave up on this life
     fixed: Option<(usize, f64)>,
     fixed_look_t: f64,
@@ -817,6 +819,7 @@ impl Individual {
             last_step: (0.0, [0.0; 3]),
             straight_seat: None,
             heard_t: 0.0,
+            heard_calm: 0.0,
             fixed: None,
             fixed_look_t: 0.0,
             fixed_vetoed: Vec::new(),

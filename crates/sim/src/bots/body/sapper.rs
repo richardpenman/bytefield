@@ -255,8 +255,15 @@ impl Sapper {
                 }
             }
         }
-        while ctx.cam.path.len() > 1 && flat(me.pos, xz(ctx.cam.path[0])) < 2.0 && level(me.pos, ctx.cam.path[0]) {
-            ctx.cam.path.remove(0);
+        // (bots: as the walker does; dropping every point within 2 m, it left Tobruk's and Battleaxe's bunkers through the wall by the door,
+        // jumping at it for up to half a minute)
+        let bots = ctx.cam.seeks_way_out;
+        if bots {
+            ctx.cam.pass_points(v, ctx.maps);
+        } else {
+            while ctx.cam.path.len() > 1 && flat(me.pos, xz(ctx.cam.path[0])) < 2.0 && level(me.pos, ctx.cam.path[0]) {
+                ctx.cam.path.remove(0);
+            }
         }
         let step = xz(ctx.cam.path[0]);
         let g = angle_between(me.view[2], [step[0] - me.pos[0], step[1] - me.pos[2]]);
@@ -266,12 +273,13 @@ impl Sapper {
         let jam = ctx.cam.vehicle_jam(v, me.pos);
         // bots: a wall at the knee before the next point that jumping does not clear (Battle_of_the_Bulge's supply shed: the path map's
         // 2 m cells leave out its 1 m wall, and a sapper spawned inside pushed at it for the round): the chore is left to the walker,
-        // which goes out the way it sees
-        if ctx.cam.seeks_way_out && jam > WALL_JAM_S && !walkable(v, me.pos, step) {
+        // which goes out the way it sees; and so with whatever else its hops did not get over
+        let hops = jam > 2.0 && (!bots || ctx.cam.hops.hop(v.time, me.pos));
+        if bots && jam > WALL_JAM_S && (!hops || !walkable(v, me.pos, step)) {
             self.finish_chore(v, ctx);
             return Some(Vec::new());
         }
-        if jam > 2.0 {
+        if hops {
             axes.push((axis::ACTION, 1.0));
         }
         Some(axes)
@@ -589,7 +597,9 @@ impl Sapper {
             axes.push((axis::MOUSE_X, (TURN * g / 3.0).clamp(-10.0, 10.0)));
             axes.push((axis::THROTTLE, (g.abs() < 60.0) as i32 as f32));
             if ctx.cam.vehicle_jam(v, me.pos) > 1.5 {
-                axes.push((axis::ACTION, 1.0));
+                if !ctx.cam.seeks_way_out || ctx.cam.hops.hop(v.time, me.pos) {
+                    axes.push((axis::ACTION, 1.0));
+                }
                 axes.push((axis::YAW, if ctx.player.is_multiple_of(2) { 1.0 } else { -1.0 }));
             }
             // has gone too long without managing to step away: gives up

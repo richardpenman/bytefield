@@ -412,10 +412,7 @@ impl Walker {
         // 2 m cut the corner of a door a metre wide (bf1942 Market_Garden's bunker at the iron bridge: the bots went for the next point
         // round the jamb and pushed against it)
         // (on the mesh, only level with it: the top of a ladder is not passed from its foot)
-        let grid = maps.foot(v);
-        while self.path.len() > 1 && flat(pos, xz(self.path[0])) < 2.0 && level(pos, self.path[0]) && (flat(pos, xz(self.path[0])) < PASSED_M || grid.is_none_or(|g| g.sight_from(feet(pos), xz(self.path[1])))) {
-            self.path.remove(0);
-        }
+        self.pass_points(v, maps);
         // the path map is flat: a path off a platform's edge looks as good as any; the next metres are checked as it walks
         if let Some(p) = self.path.first().copied().map(xz)
             && !with_ground(v, pos, p)
@@ -428,6 +425,14 @@ impl Walker {
             return None;
         }
         self.path.first().copied().map(xz)
+    }
+
+    /// Drops the points of its path it has passed ([`Walker::next_step`] says when).
+    pub fn pass_points(&mut self, v: &BotView, maps: &Maps) {
+        let (pos, grid) = (v.me.pos, maps.foot(v));
+        while self.path.len() > 1 && flat(pos, xz(self.path[0])) < 2.0 && level(pos, self.path[0]) && (flat(pos, xz(self.path[0])) < PASSED_M || grid.is_none_or(|g| g.sight_from(feet(pos), xz(self.path[1])))) {
+            self.path.remove(0);
+        }
     }
 
     /// The direction of a way out of a place the path map leaves closed (it stands in a zone with no connection to `goal`'s): of 32
