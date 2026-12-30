@@ -1,0 +1,98 @@
+# The macOS package of a build, added to its release: started by pages.yml for every push to main (see there why it is apart), or
+# by hand for a release that went without: gh workflow run mac.yml -f tag=build-<short commit> -f commit=<commit>
+name: mac
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release's tag
+        required: true
+      commit:
+        description: The commit to build
+        required: true
+# (a newer build takes the place of the one before)
+concurrency:
+  group: mac
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  # The macOS package, on whichever Mac GitHub has: with none free it gives a job up after 15 minutes, which is no fault of the commit.
+  # Each kind builds for both, and the next is tried only when there was none.
+  mac:
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    continue-on-error: true
+    permissions:
+      contents: write
+    outputs:
+      got: ${{ steps.got.outputs.got }}
+      done: ${{ steps.package.outputs.done }}
+    steps:
+      - id: got
+        run: echo "got=yes" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.commit }}
+      - id: package
+        uses: ./.github/actions/mac-package
+        with:
+          tag: ${{ inputs.tag }}
+          token: ${{ github.token }}
+  mac-2:
+    needs: [mac]
+    if: ${{ !cancelled() && needs.mac.outputs.got != 'yes' }}
+    runs-on: macos-latest
+    timeout-minutes: 90
+    continue-on-error: true
+    permissions:
+      contents: write
+    outputs:
+      got: ${{ steps.got.outputs.got }}
+      done: ${{ steps.package.outputs.done }}
+    steps:
+      - id: got
+        run: echo "got=yes" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.commit }}
+      - id: package
+        uses: ./.github/actions/mac-package
+        with:
+          tag: ${{ inputs.tag }}
+          token: ${{ github.token }}
+  mac-3:
+    needs: [mac, mac-2]
+    if: ${{ !cancelled() && needs.mac.outputs.got != 'yes' && needs.mac-2.outputs.got != 'yes' }}
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    continue-on-error: true
+    permissions:
+      contents: write
+    outputs:
+      got: ${{ steps.got.outputs.got }}
+      done: ${{ steps.package.outputs.done }}
+    steps:
+      - id: got
+        run: echo "got=yes" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.commit }}
+      - id: package
+        uses: ./.github/actions/mac-package
+        with:
+          tag: ${{ inputs.tag }}
+          token: ${{ github.token }}
+  # A Mac that was there and did not build it is an error to see; none there is only told.
+  mac-result:
+    needs: [mac, mac-2, mac-3]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    env:
+      GOT: ${{ needs.mac.outputs.got }}${{ needs.mac-2.outputs.got }}${{ needs.mac-3.outputs.got }}
+      DONE: ${{ needs.mac.outputs.done }}${{ needs.mac-2.outputs.done }}${{ needs.mac-3.outputs.done }}
+    steps:
+      - run: |
+          if [ -n "$DONE" ]; then echo "the macOS package is in the release"
+          elif [ -n "$GOT" ]; then echo "::error::the macOS package did not build"; exit 1
+          else echo "::warning::GitHub had no Mac free: this build has no macOS package"; fi

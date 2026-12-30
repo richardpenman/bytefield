@@ -9,7 +9,7 @@
 # a day: the older ones are deleted after each publishing. The compiler's cache has an allowance of its own (10 GB a
 # repository, the oldest thrown out) and is kept for main alone. The packages go straight from each machine to a draft
 # release, whose files do not count either; it is published when Linux's and Windows's are done, the Mac's joining it when it
-# can, and the newest five are kept.
+# can (mac.yml), and the newest five are kept.
 name: pages
 on:
   push:
@@ -141,80 +141,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: gh release upload "${{ needs.draft.outputs.tag }}" dist/bytefield-* --clobber
-  # The macOS package, on whichever Mac GitHub has: with none free it gives a job up after 15 minutes, which is no fault of the commit.
-  # Each kind builds for both, and the next is tried only when there was none. The release does not wait for them: the package joins it when it is done.
+  # The macOS package has a workflow of its own (mac.yml): GitHub often has no Mac free, which marks the whole run as failed,
+  # whatever the job says, and is no fault of the commit. Started with the workflow's token it is the bot's run, so its failures
+  # are not mailed to who pushed. The release does not wait for it: the package joins it when it is done.
   mac:
     needs: draft
-    runs-on: macos-15-intel
-    timeout-minutes: 90
-    continue-on-error: true
-    permissions:
-      contents: write
-    outputs:
-      got: ${{ steps.got.outputs.got }}
-      done: ${{ steps.package.outputs.done }}
-    steps:
-      - id: got
-        run: echo "got=yes" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
-      - id: package
-        uses: ./.github/actions/mac-package
-        with:
-          tag: ${{ needs.draft.outputs.tag }}
-          token: ${{ github.token }}
-  mac-2:
-    needs: [draft, mac]
-    if: ${{ !cancelled() && needs.draft.result == 'success' && needs.mac.outputs.got != 'yes' }}
-    runs-on: macos-latest
-    timeout-minutes: 90
-    continue-on-error: true
-    permissions:
-      contents: write
-    outputs:
-      got: ${{ steps.got.outputs.got }}
-      done: ${{ steps.package.outputs.done }}
-    steps:
-      - id: got
-        run: echo "got=yes" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
-      - id: package
-        uses: ./.github/actions/mac-package
-        with:
-          tag: ${{ needs.draft.outputs.tag }}
-          token: ${{ github.token }}
-  mac-3:
-    needs: [draft, mac, mac-2]
-    if: ${{ !cancelled() && needs.draft.result == 'success' && needs.mac.outputs.got != 'yes' && needs.mac-2.outputs.got != 'yes' }}
-    runs-on: macos-15-intel
-    timeout-minutes: 90
-    continue-on-error: true
-    permissions:
-      contents: write
-    outputs:
-      got: ${{ steps.got.outputs.got }}
-      done: ${{ steps.package.outputs.done }}
-    steps:
-      - id: got
-        run: echo "got=yes" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
-      - id: package
-        uses: ./.github/actions/mac-package
-        with:
-          tag: ${{ needs.draft.outputs.tag }}
-          token: ${{ github.token }}
-  # A Mac that was there and did not build it is an error to see; none there is only told.
-  mac-result:
-    needs: [draft, mac, mac-2, mac-3]
-    if: ${{ !cancelled() && needs.draft.result == 'success' }}
     runs-on: ubuntu-latest
-    env:
-      GOT: ${{ needs.mac.outputs.got }}${{ needs.mac-2.outputs.got }}${{ needs.mac-3.outputs.got }}
-      DONE: ${{ needs.mac.outputs.done }}${{ needs.mac-2.outputs.done }}${{ needs.mac-3.outputs.done }}
+    permissions:
+      actions: write # to start it
     steps:
-      - run: |
-          if [ -n "$DONE" ]; then echo "the macOS package is in the release"
-          elif [ -n "$GOT" ]; then echo "::error::the macOS package did not build"; exit 1
-          else echo "::warning::GitHub had no Mac free: this build has no macOS package"; fi
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run mac.yml --ref main -f tag="${{ needs.draft.outputs.tag }}" -f commit="$GITHUB_SHA"
   release:
     needs: [draft, package]
     # (with what there is: running a failed job again adds its package)
