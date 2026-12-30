@@ -189,6 +189,13 @@ const PASS_EDGE_M: f32 = 600.0;
 /// long enough.
 const PASS_EDGE_SHARE: f32 = 0.15;
 const PASS_EDGE_LEAST_M: f32 = 300.0;
+/// Whatever it is at, this near the edge of the play area and going out it turns back, m: sooner with nothing to lose by it than with an
+/// enemy before it or on its tail, or coming in on a target. (Out of it for ten seconds a pilot starts to die, and his plane flies on
+/// empty: on Coral_sea, which has no flag to go back to, one plane in six was lost that way.) And it is back once inside and with its nose
+/// this near the middle, degrees.
+const HOME_EDGE_M: f32 = 300.0;
+const HOME_EDGE_BUSY_M: f32 = 100.0;
+const HOME_NOSE: f32 = 45.0;
 /// Coming in, the run is over closer than this to the target, m, or once it is this many degrees off the nose within this distance, m.
 const PASS_OVER_M: f32 = 120.0;
 const PASS_BEHIND: f32 = 100.0;
@@ -321,6 +328,8 @@ pub struct Pilot {
     stopped_since: Option<f64>,
     /// since when it switches to attacking (you cannot dive forever)
     dive_out: f64,
+    /// it was leaving the play area, and turns back to the middle of it
+    homeward: bool,
     burst_until: f64,
     wheel_sign: f32,
     wheel: Option<(f64, f32)>,
@@ -411,7 +420,7 @@ struct Attitude {
 
 impl Default for Pilot {
     fn default() -> Pilot {
-        Pilot { previous: None, in_the_air: false, runway: None, short_run: None, lane: None, lane_since: None, reads_run: false, stopped_since: None, dive_out: 0.0, burst_until: 0.0, wheel_sign: 1.0, wheel: None, look_wheel: 0.0, nose_turn: None, last_nose: None, look_ahead: 0.0, obstacle: false, missile_at: 0.0, meta: None, change_goal: 0.0, previous_heading: None, seen_target: None, target_speed: [0.0; 3], imposed_goal: None, attack_run: false, flight: None, dogfight: false, lock: None, taken: [usize::MAX; 6], fight: Default::default(), trace_t: f64::MIN, airship: false, run: None, vtol: false, takeoff: None, hover: Hover::default() }
+        Pilot { previous: None, in_the_air: false, runway: None, short_run: None, lane: None, lane_since: None, reads_run: false, stopped_since: None, dive_out: 0.0, homeward: false, burst_until: 0.0, wheel_sign: 1.0, wheel: None, look_wheel: 0.0, nose_turn: None, last_nose: None, look_ahead: 0.0, obstacle: false, missile_at: 0.0, meta: None, change_goal: 0.0, previous_heading: None, seen_target: None, target_speed: [0.0; 3], imposed_goal: None, attack_run: false, flight: None, dogfight: false, lock: None, taken: [usize::MAX; 6], fight: Default::default(), trace_t: f64::MIN, airship: false, run: None, vtol: false, takeoff: None, hover: Hover::default() }
     }
 }
 

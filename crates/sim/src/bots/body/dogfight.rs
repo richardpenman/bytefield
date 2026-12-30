@@ -337,6 +337,8 @@ pub struct Skill<'a> {
     pub taken: &'a [usize],
     /// it is on an attack run, or has something that goes by land or sea in its sights
     pub attacking: bool,
+    /// it is flying out of the play area and turns back: it lets the fight be, and only steers clear of the others
+    pub homeward: bool,
     /// where its own are (the nearest flag of its side): an aircraft with nothing to fight back with runs there when it is chased
     pub refuge: Option<[f32; 3]>,
 }
@@ -408,6 +410,11 @@ impl Fight {
         found
     }
 
+    /// Whether an enemy aircraft is on its tail.
+    pub fn chased(&self) -> bool {
+        self.seen.iter().any(|a| a.tail_since.is_some())
+    }
+
     /// At the controls of a plane in the air with [`super::pilot::Pilot::dogfight`] on. The axes for this tick, or `None` when there is
     /// nothing to fight (the pilot then flies as it always did). `ground`: the height of the ground or the water under a point.
     #[allow(clippy::too_many_arguments)]
@@ -447,6 +454,10 @@ impl Fight {
             if let Some(a) = threat.as_ref().or(ordered).or(nearest) {
                 *lock = Some(Lock { since: t, ..a.lock });
             }
+        }
+        let threat = threat.filter(|_| !skill.homeward);
+        if skill.homeward {
+            *lock = None;
         }
         let target = lock.and_then(|l| self.seen.iter().find(|a| a.lock.player == l.player).copied());
         if let (Some(l), Some(a)) = (lock.as_mut(), target) {

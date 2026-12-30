@@ -7,19 +7,34 @@ impl Pilot {
     /// In the air ([`Pilot::fly`], once off the ground).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn fly_air(&mut self, v: &BotView, i: &Inside, axes: &mut Vec<(usize, f32)>, others: &[Other], rng: &mut Rng, shooter: &mut Shooter, a: &Attitude, player: usize) {
+        let area = v.combat_area();
+        let middle = [area[0] + 0.5 * area[2], area[1] + 0.5 * area[3]];
+        let busy = self.lock.is_some() || self.fight.chased() || shooter.target.is_some() || matches!(self.run, Some(Run { phase: RunPhase::In, .. }));
+        self.homeward = goes_home(self.homeward, area, a.pos, a.vel, a.f, busy);
         if self.dogfight_takes_over(v, i, axes, others, rng, shooter, a, player) {
             return;
         }
         // B23: an attack run: pulling away (straight, climbing) or coming in on the target (what it aims at is fixed for the run)
-        let pass = if let Some(FlightOrder { end: FlightEnd::Pass { target, structure, .. }, .. }) = self.flight { Some((target, structure)) } else { self.run = None; None };
+        let pass = match self.flight {
+            _ if self.homeward => None,
+            Some(FlightOrder { end: FlightEnd::Pass { target, structure, .. }, .. }) => Some((target, structure)),
+            _ => {
+                self.run = None;
+                None
+            }
+        };
         let bombs = pass.is_some() && i.alt_fire == AltFire::Drops;
         let mut meta = self.air_goal(v, rng, a.pos, a.f);
+        if self.homeward {
+            meta = middle;
+        }
         let forced = match pass {
+            _ if self.homeward => Some(None),
             Some((tg, structure)) => self.attack_run(v, a, others, tg, structure, bombs, &mut meta, player),
             None => None,
         };
-        let in_run = matches!(self.run, Some(Run { phase: RunPhase::In, .. }));
-        let mut heading_d = self.heading_to(a, meta, pass.is_some(), player);
+        let in_run = !self.homeward && matches!(self.run, Some(Run { phase: RunPhase::In, .. }));
+        let mut heading_d = self.heading_to(a, meta, pass.is_some() || self.homeward, player);
         self.look(v, a, others, rng, shooter, forced, player);
         let mut goal_alt = self.goal_altitude(a, axes, shooter, bombs && in_run);
         let (diving, lead) = self.aim_and_fire(v, a, axes, others, shooter, bombs && in_run, in_run, &mut heading_d, &mut goal_alt, player);
@@ -37,7 +52,7 @@ impl Pilot {
             let refuge = if super::super::dogfight::fighter(i) { None } else { v.flags().iter().filter(|b| b.team == v.me.team).map(|b| b.pos).min_by(|a, b| flat(pos, [a[0], a[2]]).total_cmp(&flat(pos, [b[0], b[2]]))) };
             let ordered = self.flight.and_then(|o| if let FlightEnd::Engage { player } = o.end { Some(player) } else { None });
             let attacking = matches!(self.flight, Some(FlightOrder { end: FlightEnd::Pass { .. }, .. })) || (shooter.target.is_some() && !Pilot::target_flies(v, others, shooter.target));
-            let skill = super::super::dogfight::Skill { error_degrees: shooter.error_degrees, reaction_s: shooter.median_reaction, ordered, taken: &self.taken, attacking, refuge };
+            let skill = super::super::dogfight::Skill { error_degrees: shooter.error_degrees, reaction_s: shooter.median_reaction, ordered, taken: &self.taken, attacking, homeward: self.homeward, refuge };
             if let Some(fight) = self.fight.fly(v, i, others, rng, &mut self.lock, &skill, &|x, z| Pilot::ground(v, x, z), player) {
                 if trace_air() && v.time >= self.trace_t + 1.0 {
                     self.trace_t = v.time;
@@ -368,9 +383,36 @@ fn leaving(area: [f32; 4], pos: [f32; 3], vel: [f32; 3]) -> bool {
     now < edge_m(area) && depth(area, [pos[0] + vel[0], pos[2] + vel[2]]) < now
 }
 
+/// Whether a pilot turns back to the middle of the play area: near its edge and going out, until it is inside with its nose about there.
+/// `busy`: it has something to lose by it ([`HOME_EDGE_BUSY_M`]).
+fn goes_home(homeward: bool, area: [f32; 4], pos: [f32; 3], vel: [f32; 3], f: [f32; 3], busy: bool) -> bool {
+    let now = depth(area, [pos[0], pos[2]]);
+    if homeward {
+        let to = [area[0] + 0.5 * area[2] - pos[0], area[1] + 0.5 * area[3] - pos[2]];
+        return now < 0.0 || angle_between(f, to).abs() > HOME_NOSE;
+    }
+    now < if busy { HOME_EDGE_BUSY_M } else { HOME_EDGE_M } && depth(area, [pos[0] + vel[0], pos[2] + vel[2]]) < now
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Going out over the edge it turns back, whatever it is at, and goes on with it once inside and pointing in.
+    #[test]
+    fn he_does_not_fly_out_of_the_play_area() {
+        let area = [0.0, 0.0, 2048.0, 2048.0];
+        let (out, home) = ([0.0, 0.0, 60.0], [0.0, 0.0, -60.0]);
+        let at = |z: f32| [1000.0, 150.0, z];
+        assert!(goes_home(false, area, at(1800.0), out, [0.0, 0.0, 1.0], false), "with nothing to do, in good time");
+        assert!(!goes_home(false, area, at(1800.0), out, [0.0, 0.0, 1.0], true), "after an enemy, later");
+        assert!(goes_home(false, area, at(1970.0), out, [0.0, 0.0, 1.0], true), "but it does");
+        assert!(!goes_home(false, area, at(1970.0), home, [0.0, 0.0, -1.0], false), "coming back in");
+        assert!(!goes_home(false, area, at(1000.0), out, [0.0, 0.0, 1.0], false));
+        assert!(goes_home(true, area, at(2100.0), home, [0.0, 0.0, -1.0], false), "still outside");
+        assert!(goes_home(true, area, at(1900.0), out, [1.0, 0.0, 0.0], false), "still turning");
+        assert!(!goes_home(true, area, at(1900.0), home, [0.0, 0.0, -1.0], false));
+    }
 
     /// Battle_of_Britain's area, 2 km a side: from each of its targets, whatever the heading in, there is a way out as long as the run in
     /// needs that stays inside.
