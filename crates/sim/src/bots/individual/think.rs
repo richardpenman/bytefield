@@ -65,8 +65,8 @@ impl Individual {
         c.driver_mut().drive_fine = self.settings.gear && o.role != Role::Free;
         c.driver_mut().swim = self.settings.swim && o.role != Role::Free;
         // (on its own too: with no flags, Coral_sea, everyone is)
-        c.sailor_mut().sea = self.settings.sea;
         c.pilot_mut().reads_run = true;
+        c.sailor_mut().sea = self.settings.sea;
         c.driver_mut().sight = self.settings.sight && o.role != Role::Free;
         // goes round the hull to a seat (the plain bot, which a free player plays as, walks straight at it)
         c.go_round_hull = o.role != Role::Free;

@@ -9,6 +9,13 @@ pub(super) fn along_deck(ship: [f32; 3], d: [f32; 2], end: f32, p: [f32; 3]) -> 
     (x * d[0] + z * d[1], x * d[1] - z * d[0])
 }
 
+/// Whether the wheel is doing its work, though the nose is still swinging away from a heading it is `e` degrees off: it turned `turn`
+/// degrees since the last look, clearly less than the `last` before that. A plane that swings past the heading it turned to goes on for a
+/// second; taken for a wheel that turns the other way, it was steered further round (Wake's Corsairs, until they stuck, in every round).
+pub(super) fn steadies(e: f32, turn: f32, last: f32) -> bool {
+    (turn - last) * e.signum() > STEADIES_DEG
+}
+
 impl Pilot {
     /// On the ground (or a deck), the run to take off. Returns whether it is advisable to jump (stuck for a while).
     #[allow(clippy::too_many_arguments)]
@@ -123,6 +130,8 @@ impl Pilot {
             self.short_run = (self.reads_run && !under_cover_now && best.1 < enough).then_some(pos);
             let (gs, gc) = best.0.to_radians().sin_cos();
             self.runway = Some([sn * gc + c * gs, c * gc - sn * gs]);
+            // (a new heading is a new error: compared with the old one's, the wheel looked reversed and it steered away)
+            self.wheel = None;
             if trace_air() {
                 eprintln!("runway t={:.0} {} {} at {:?}: {:.0}° off its nose, {:.0} m free{}", v.time, v.me.player, i.template, pos.map(|x| x as i32), best.0, best.1, self.lane.map_or(String::new(), |l| format!(", down a deck's lane {:.0} m off its middle", l.2)));
             }
@@ -158,11 +167,15 @@ impl Pilot {
         }
         // (some tail wheels turn the opposite way to the rudder: it watches what it does and corrects)
         if v.time >= self.look_wheel {
+            let (nose, last) = self.nose_turn.unwrap_or((f, 0.0));
+            let turn = angle_between(nose, [f[0], f[2]]);
+            self.nose_turn = Some((f, turn));
             if let Some((t, before)) = self.wheel
                 && v.time > t
                 && roll > 2.0
                 && e.abs() > before.abs() + 0.5
                 && e.abs() > 3.0
+                && !(self.reads_run && steadies(e, turn, last))
             {
                 self.wheel_sign = -self.wheel_sign;
             }
@@ -170,7 +183,10 @@ impl Pilot {
             self.look_wheel = v.time + 0.5;
         }
         let sign = if roll < 20.0 { self.wheel_sign } else { 1.0 };
-        axes.push((axis::YAW, sign * (e / 15.0).clamp(-1.0, 1.0)));
+        // (easing off as the nose comes round, or it swings past, and back, wider each time: Wake's Corsairs wove into a house at 28 m/s; the plain bot does not)
+        let rate = self.last_nose.replace(f).map_or(0.0, |n| angle_between(n, [f[0], f[2]]) / v.dt as f32);
+        let ease = if self.reads_run { RUN_EASE_S * rate } else { 0.0 };
+        axes.push((axis::YAW, sign * ((e - ease) / 15.0).clamp(-1.0, 1.0)));
         // with something ahead it does not manage to take off: better to brake to turn
         if e.abs() > 25.0 {
             axes.retain(|x| x.0 != axis::THROTTLE);
@@ -196,7 +212,15 @@ impl Pilot {
 
 #[cfg(test)]
 mod tests {
-    use super::along_deck;
+    use super::{along_deck, steadies};
+
+    /// Swinging past the heading (the turns of Wake's Corsair, by the half second) is not a wheel that turns the other way.
+    #[test]
+    fn a_swing_that_slows_down_is_no_reversed_wheel() {
+        assert!(steadies(-9.3, 6.8, 10.7) && steadies(9.3, -6.8, -10.7));
+        // from a stand, or as fast as before, or faster: it is the wheel
+        assert!(!steadies(-9.3, 6.8, 0.0) && !steadies(-9.3, 6.8, 6.8) && !steadies(9.3, -10.7, -6.8));
+    }
 
     /// Along a ship heading +x, its right is -z; running to its stern, both turn round.
     #[test]

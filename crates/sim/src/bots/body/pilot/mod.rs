@@ -97,15 +97,20 @@ const RUN_RISE: f32 = 0.3;
 const RUN_FALL: f32 = 0.1;
 /// Each degree off its nose costs it this much run, m: turning on the ground takes room it does not see to.
 const RUN_TURN_M: f32 = 0.3;
-/// A clear run this long is enough to be up before its end, m (rolling from a stop, the fighters and bombers pass [`V_ROTATE`] in
-/// 110-130 m); the nearest one to its nose is taken, and with none this long the longest.
-const RUN_ENOUGH_M: f32 = 160.0;
+/// A clear run this long is enough to be up before its end and over what stands there, m (rolling from a stop, the fighters and bombers
+/// pass [`V_ROTATE`] in 110-130 m, and 185 m on Wake's Corsair was 4 m up, at a guard tower); the nearest one to its nose is taken, and
+/// with none this long the longest.
+const RUN_ENOUGH_M: f32 = 200.0;
+/// It steers by where the nose will point this much later at the rate it is turning, s (on Wake, 1 s did better than 0.6 s or 1.5 s).
+const RUN_EASE_S: f32 = 1.0;
 /// With a run shorter than that it looks again every so many metres, below this speed (m/s), up to 35° to either side: past the plane parked
 /// ahead the airstrip may be clear (Wake's fighters ran straight into the hut 110 m off their nose, the strip beside it).
 const RUN_LOOK_M: f32 = 8.0;
 const RUN_LOOK_SPEED: f32 = 20.0;
 /// ... and changes its mind only for a run this much longer, m, so as not to swing from one side to the other.
 const RUN_BETTER_M: f32 = 25.0;
+/// A swing that lost this much from one look at the wheel to the next is slowing down, degrees ([`runway::steadies`]).
+const STEADIES_DEG: f32 = 0.5;
 
 /// A VTOL takeoff ([`Pilot::vtol`]): the height over where it stood that it slides out at, m (over the parked craft beside it).
 const VTOL_SLIDE_HEIGHT: f32 = 5.0;
@@ -320,6 +325,10 @@ pub struct Pilot {
     wheel_sign: f32,
     wheel: Option<(f64, f32)>,
     look_wheel: f64,
+    /// where its nose pointed at that look, and how far it had turned since the one before, degrees
+    nose_turn: Option<([f32; 3], f32)>,
+    /// where its nose pointed a step ago, on the ground
+    last_nose: Option<[f32; 3]>,
     look_ahead: f64,
     obstacle: bool,
     missile_at: f64,
@@ -402,7 +411,7 @@ struct Attitude {
 
 impl Default for Pilot {
     fn default() -> Pilot {
-        Pilot { previous: None, in_the_air: false, runway: None, short_run: None, lane: None, lane_since: None, reads_run: false, stopped_since: None, dive_out: 0.0, burst_until: 0.0, wheel_sign: 1.0, wheel: None, look_wheel: 0.0, look_ahead: 0.0, obstacle: false, missile_at: 0.0, meta: None, change_goal: 0.0, previous_heading: None, seen_target: None, target_speed: [0.0; 3], imposed_goal: None, attack_run: false, flight: None, dogfight: false, lock: None, taken: [usize::MAX; 6], fight: Default::default(), trace_t: f64::MIN, airship: false, run: None, vtol: false, takeoff: None, hover: Hover::default() }
+        Pilot { previous: None, in_the_air: false, runway: None, short_run: None, lane: None, lane_since: None, reads_run: false, stopped_since: None, dive_out: 0.0, burst_until: 0.0, wheel_sign: 1.0, wheel: None, look_wheel: 0.0, nose_turn: None, last_nose: None, look_ahead: 0.0, obstacle: false, missile_at: 0.0, meta: None, change_goal: 0.0, previous_heading: None, seen_target: None, target_speed: [0.0; 3], imposed_goal: None, attack_run: false, flight: None, dogfight: false, lock: None, taken: [usize::MAX; 6], fight: Default::default(), trace_t: f64::MIN, airship: false, run: None, vtol: false, takeoff: None, hover: Hover::default() }
     }
 }
 
@@ -546,6 +555,7 @@ impl Pilot {
             self.in_the_air = false;
             self.runway = None;
             self.short_run = None;
+            self.last_nose = None;
             self.lane = None;
             self.lane_since = None;
             self.takeoff = None;
