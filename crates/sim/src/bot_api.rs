@@ -770,6 +770,11 @@ impl<'s> BotView<'s, '_> {
         self.sim.world.height_at(x as f64, z as f64).map(|h| h as f32)
     }
 
+    /// The ground's height wherever it is: off the map the terrain repeats, and what flies out there meets it.
+    pub fn ground_anywhere(&self, x: f32, z: f32) -> f32 {
+        self.ground(x, z).unwrap_or_else(|| self.sim.world.level.engine_height_and_normal(x, z).0)
+    }
+
     /// The height of the first thing below `(x, top, z)`, counting the level's objects (a platform, a deck, a roof), to 0.1 m: what
     /// one would stand on if dropped there. Only the ground (or the water) when nothing is in between; `None` outside the map.
     /// About a dozen line tests: for the head of a side, not for every bot every tick.

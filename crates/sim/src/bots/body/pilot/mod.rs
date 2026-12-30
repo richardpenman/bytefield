@@ -101,6 +101,11 @@ const RUN_TURN_M: f32 = 0.3;
 /// pass [`V_ROTATE`] in 110-130 m, and 185 m on Wake's Corsair was 4 m up, at a guard tower); the nearest one to its nose is taken, and
 /// with none this long the longest.
 const RUN_ENOUGH_M: f32 = 200.0;
+/// With less than that because of another aircraft in the way, it waits for it to leave, no longer than this, s, if without it the run is
+/// this much longer at least, m; and if that one stays, with a run shorter than this, m, it gets out (HYPOTHESIS: what a person does).
+const RUN_WAIT_S: f64 = 20.0;
+const RUN_WAIT_BETTER_M: f32 = 25.0;
+const RUN_LEAST_M: f32 = 100.0;
 /// It steers by where the nose will point this much later at the rate it is turning, s (on Wake, 1 s did better than 0.6 s or 1.5 s).
 const RUN_EASE_S: f32 = 1.0;
 /// With a run shorter than that it looks again every so many metres, below this speed (m/s), up to 35° to either side: past the plane parked
@@ -328,6 +333,9 @@ pub struct Pilot {
     stopped_since: Option<f64>,
     /// since when it switches to attacking (you cannot dive forever)
     dive_out: f64,
+    /// on the ground: since when it waits for another aircraft to leave its way, and when it looks again
+    wait_since: Option<f64>,
+    wait_look: Option<f64>,
     /// it was leaving the play area, and turns back to the middle of it
     homeward: bool,
     burst_until: f64,
@@ -420,7 +428,7 @@ struct Attitude {
 
 impl Default for Pilot {
     fn default() -> Pilot {
-        Pilot { previous: None, in_the_air: false, runway: None, short_run: None, lane: None, lane_since: None, reads_run: false, stopped_since: None, dive_out: 0.0, homeward: false, burst_until: 0.0, wheel_sign: 1.0, wheel: None, look_wheel: 0.0, nose_turn: None, last_nose: None, look_ahead: 0.0, obstacle: false, missile_at: 0.0, meta: None, change_goal: 0.0, previous_heading: None, seen_target: None, target_speed: [0.0; 3], imposed_goal: None, attack_run: false, flight: None, dogfight: false, lock: None, taken: [usize::MAX; 6], fight: Default::default(), trace_t: f64::MIN, airship: false, run: None, vtol: false, takeoff: None, hover: Hover::default() }
+        Pilot { previous: None, in_the_air: false, runway: None, short_run: None, lane: None, lane_since: None, reads_run: false, stopped_since: None, dive_out: 0.0, wait_since: None, wait_look: None, homeward: false, burst_until: 0.0, wheel_sign: 1.0, wheel: None, look_wheel: 0.0, nose_turn: None, last_nose: None, look_ahead: 0.0, obstacle: false, missile_at: 0.0, meta: None, change_goal: 0.0, previous_heading: None, seen_target: None, target_speed: [0.0; 3], imposed_goal: None, attack_run: false, flight: None, dogfight: false, lock: None, taken: [usize::MAX; 6], fight: Default::default(), trace_t: f64::MIN, airship: false, run: None, vtol: false, takeoff: None, hover: Hover::default() }
     }
 }
 
@@ -476,9 +484,10 @@ impl Pilot {
         Some(axes)
     }
 
-    /// What is below a point: the ground or the water; outside the map, nothing.
+    /// What is below a point: the ground or the water, outside the map too (taken for nothing there, El_Alamein's bombers flew into the
+    /// hills past its edge, with 60-90 m under them for all they knew).
     fn ground(v: &BotView, x: f32, z: f32) -> f32 {
-        v.ground(x, z).unwrap_or(f32::MIN).max(v.water())
+        v.ground_anywhere(x, z).max(v.water())
     }
 
     /// bots: the enemy aircraft it has in sight while it fights, at `t`: who flies each and where it is.
@@ -567,6 +576,8 @@ impl Pilot {
             self.last_nose = None;
             self.lane = None;
             self.lane_since = None;
+            self.wait_since = None;
+            self.wait_look = None;
             self.takeoff = None;
         }
         axes.push((axis::THROTTLE, 1.0));
