@@ -268,10 +268,29 @@ const MISS_S: f32 = 1.8;
 const MERGE_CLOSING: f32 = 90.0;
 const MERGE_S: f32 = 1.6;
 const PASS_M: f32 = 70.0;
+/// ... and where there is no shot to lose by it, with one of its own or with nothing to fight, it sees to it this much earlier: within
+/// `MISS_S` and `MERGE_S` two that cruise at the same height have no time left to turn away (HYPOTHESIS: tuned on Coral Sea, where
+/// most of the planes lost had flown into each other).
+const EARLY_MISS_S: f32 = 3.0;
+const EARLY_MERGE_S: f32 = 2.5;
+/// ... but on an attack run only when it is really about to be hit: this close and this soon, m and s (turning away as early as when it
+/// cruises, the planes of GuadalCanal killed half as many on the ground and were lost as often).
+const LATE_MISS_M: f32 = 14.0;
+const LATE_MISS_S: f32 = 1.0;
 /// Turning after a target closer than this without getting the nose on it is a fight going nowhere, m; and how long it flies straight
 /// out of one, s.
 const STALL_M: f32 = 600.0;
 const EXTEND_S: f64 = 5.0;
+
+/// What a pilot is at when another aircraft comes its way ([`Fight::steer_clear`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Busy {
+    No,
+    /// it has an enemy aircraft to go after or to shake off
+    Fighting,
+    /// it is attacking what goes by land or sea
+    Attacking,
+}
 
 /// An aircraft a pilot has in sight, own or enemy.
 #[derive(Clone, Copy, Debug)]
@@ -316,6 +335,8 @@ pub struct Skill<'a> {
     pub ordered: Option<usize>,
     /// the enemy pilots its mates are already after (the radio): with another to go for, it leaves those to them
     pub taken: &'a [usize],
+    /// it is on an attack run, or has something that goes by land or sea in its sights
+    pub attacking: bool,
     /// where its own are (the nearest flag of its side): an aircraft with nothing to fight back with runs there when it is chased
     pub refuge: Option<[f32; 3]>,
 }
@@ -354,6 +375,37 @@ impl Fight {
     /// The enemy aircraft it has in sight at `t`: who flies each and where it is (what a pilot calls on the radio).
     pub fn enemies_in_sight(&self, t: f64) -> impl Iterator<Item = (usize, [f32; 3])> + '_ {
         self.seen.iter().filter(move |a| a.enemy && t - a.lock.last_seen.1 < 0.5).map(|a| (a.lock.player, a.lock.last_seen.0))
+    }
+
+    /// Another aircraft it is about to hit, own or enemy: where to point to miss it, and what that is called in the trace. `busy`: what
+    /// it would leave for that.
+    fn steer_clear(&self, pos: V3, vel: V3, [r, _, f]: [V3; 3], t: f64, busy: Busy) -> Option<(V3, &'static str)> {
+        let mut found = None;
+        for a in &self.seen {
+            let (miss_m, miss_s, merge_s) = match busy {
+                Busy::Attacking => (LATE_MISS_M, LATE_MISS_S, 0.0),
+                Busy::Fighting if a.enemy => (MISS_M, MISS_S, MERGE_S),
+                _ => (MISS_M, EARLY_MISS_S, EARLY_MERGE_S),
+            };
+            let (p, w) = (sub(a.lock.at(t), pos), sub(a.lock.velocity, vel));
+            // (coming at each other: each keeps to its right, from well before they meet)
+            let (range, closing) = (len(p), -dot(w, unit(p)));
+            let head_on = dot(unit(p), unit(vel)) > 0.5 && len(a.lock.velocity) > 30.0 && dot(unit(a.lock.velocity), unit(p)) < -0.5;
+            if head_on && closing > MERGE_CLOSING && range < closing * merge_s {
+                let flat = p[0].hypot(p[2]);
+                let right = if flat > 0.3 * range { [p[2] / flat, 0.0, -p[0] / flat] } else { r };
+                found = Some((std::array::from_fn(|n| p[n] + PASS_M * right[n]), "pass"));
+                continue;
+            }
+            let when = (-dot(p, w) / dot(w, w).max(1e-3)).clamp(0.0, miss_s);
+            let miss: V3 = std::array::from_fn(|n| p[n] + w[n] * when);
+            if len(miss) < miss_m && range < 400.0 && dot(p, w) < 0.0 {
+                // (straight at each other, each breaks to its own right: the two go opposite ways)
+                let away = if len(miss) > 6.0 { unit(miss.map(|c| -c)) } else { r };
+                found = Some((std::array::from_fn(|n| 0.5 * f[n] + away[n]), "avoid"));
+            }
+        }
+        found
     }
 
     /// At the controls of a plane in the air with [`super::pilot::Pilot::dogfight`] on. The axes for this tick, or `None` when there is
@@ -400,7 +452,10 @@ impl Fight {
         if let (Some(l), Some(a)) = (lock.as_mut(), target) {
             (l.last_seen, l.velocity) = (a.lock.last_seen, a.lock.velocity);
         }
-        if target.is_none() && threat.is_none() {
+        // (with nothing to fight it still looks where the others fly: about to hit one, it steers clear here)
+        let fighting = target.is_some() || threat.is_some();
+        let steer = self.steer_clear(pos, vel, i.rows, t, if fighting { Busy::Fighting } else if skill.attacking { Busy::Attacking } else { Busy::No });
+        if !fighting && steer.is_none() {
             return None;
         }
         // ---- where the nose goes
@@ -483,30 +538,8 @@ impl Fight {
             (dir, turn, throttle) = (up, [0.0; 3], 1.0);
         }
         // another aircraft about to be hit: away from where it will pass
-        for a in &self.seen {
-            let (p, w) = (sub(a.lock.at(t), pos), sub(a.lock.velocity, vel));
-            // (coming at each other: each keeps to its right, from well before they meet)
-            let (range, closing) = (len(p), -dot(w, unit(p)));
-            let head_on = dot(unit(p), unit(vel)) > 0.5 && len(a.lock.velocity) > 30.0 && dot(unit(a.lock.velocity), unit(p)) < -0.5;
-            if head_on && closing > MERGE_CLOSING && range < closing * MERGE_S {
-                let flat = p[0].hypot(p[2]);
-                let right = if flat > 0.3 * range { [p[2] / flat, 0.0, -p[0] / flat] } else { r };
-                dir = std::array::from_fn(|n| p[n] + PASS_M * right[n]);
-                turn = [0.0; 3];
-                fire = (false, false);
-                what = "pass";
-                continue;
-            }
-            let when = (-dot(p, w) / dot(w, w).max(1e-3)).clamp(0.0, MISS_S);
-            let miss: V3 = std::array::from_fn(|n| p[n] + w[n] * when);
-            if len(miss) < MISS_M && len(p) < 400.0 && dot(p, w) < 0.0 {
-                // (straight at each other, each breaks to its own right: the two go opposite ways)
-                let away = if len(miss) > 6.0 { unit(miss.map(|c| -c)) } else { r };
-                dir = std::array::from_fn(|n| 0.5 * f[n] + away[n]);
-                turn = [0.0; 3];
-                fire = (false, false);
-                what = "avoid";
-            }
+        if let Some((away, why)) = steer {
+            (dir, turn, fire, what) = (away, [0.0; 3], (false, false), why);
         }
         // the ground and the water: with the height a pull-out takes from this dive, or with something ahead, up
         let floor = [0.0f32, 1.0, 2.0, 3.0, 4.0, 5.0].iter().map(|k| ground(pos[0] + vel[0] * k, pos[2] + vel[2] * k)).fold(f32::MIN, f32::max) + FLOOR_M;
@@ -661,6 +694,27 @@ mod tests {
         l.seen([0.0; 3], 14.0 + 0.01);
         assert_eq!(l.velocity, before);
         assert_eq!((l.player, l.since), (7, 10.0));
+    }
+
+    /// Two of the same side that cruise straight at each other each steer to their own right, with nothing to fight, in time to miss; one
+    /// that flies alongside is left alone; and an enemy being fought is not turned away from while there is still a shot.
+    #[test]
+    fn a_cruising_pilot_steers_clear_of_the_others() {
+        let level = |f: V3| [[f[2], 0.0, -f[0]], [0.0, 1.0, 0.0], f];
+        let sees = |at: V3, velocity: V3, enemy: bool| Fight { seen: vec![Seen { vehicle: 1, lock: Lock { velocity, ..Lock::new(1, at, 0.0) }, enemy, hovers: false, tail_since: None }], ..Fight::default() };
+        let ((a, b), (north, south)) = (([0.0, 120.0, 0.0], [0.0, 120.0, 300.0]), ([0.0, 0.0, 70.0], [0.0, 0.0, -70.0]));
+        let (to_a, _) = sees(b, south, false).steer_clear(a, north, level([0.0, 0.0, 1.0]), 0.0, Busy::No).expect("it sees it coming");
+        let (to_b, _) = sees(a, north, false).steer_clear(b, south, level([0.0, 0.0, -1.0]), 0.0, Busy::No).expect("so does the other");
+        assert!(to_a[0] > 20.0 && to_b[0] < -20.0, "opposite ways: {to_a:?} {to_b:?}");
+        // the same way beside it, and one that has passed
+        assert!(sees([40.0, 120.0, 0.0], north, false).steer_clear(a, north, level([0.0, 0.0, 1.0]), 0.0, Busy::No).is_none());
+        assert!(sees([0.0, 120.0, -60.0], south, false).steer_clear(a, north, level([0.0, 0.0, 1.0]), 0.0, Busy::No).is_none());
+        // an enemy it fights: only from nearer
+        assert!(sees(b, south, true).steer_clear(a, north, level([0.0, 0.0, 1.0]), 0.0, Busy::Fighting).is_none());
+        assert!(sees([0.0, 120.0, 200.0], south, true).steer_clear(a, north, level([0.0, 0.0, 1.0]), 0.0, Busy::Fighting).is_some());
+        // on an attack run, only at the last moment
+        assert!(sees([0.0, 120.0, 200.0], south, false).steer_clear(a, north, level([0.0, 0.0, 1.0]), 0.0, Busy::Attacking).is_none());
+        assert!(sees([0.0, 120.0, 130.0], south, false).steer_clear(a, north, level([0.0, 0.0, 1.0]), 0.0, Busy::Attacking).is_some());
     }
 
     /// B26: a slow aircraft does not point at a target well above it; a fast one does.
