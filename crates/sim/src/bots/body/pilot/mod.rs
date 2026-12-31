@@ -484,10 +484,10 @@ impl Pilot {
         Some(axes)
     }
 
-    /// What is below a point: the ground or the water, outside the map too (taken for nothing there, El_Alamein's bombers flew into the
-    /// hills past its edge, with 60-90 m under them for all they knew).
+    /// What is below a point: the ground or the water; outside the map, nothing. (Seeing the hills there saved no planes in 24
+    /// rounds a map, and where pilots do not turn back at the edge it cost Kharkov's a sixth of their time in the air.)
     fn ground(v: &BotView, x: f32, z: f32) -> f32 {
-        v.ground_anywhere(x, z).max(v.water())
+        v.ground(x, z).unwrap_or(f32::MIN).max(v.water())
     }
 
     /// bots: the enemy aircraft it has in sight while it fights, at `t`: who flies each and where it is.
