@@ -50,8 +50,27 @@ then `target/release/examples/<name>`):
 - `tournament3 <game> --a bots --b bots --maps bf1942:Berlin,… --seeds 4 --minutes 8 --players 32 --out <dir>`: many
   rounds with the sides swapped, one JSON per round with the quality meter's cards; `python3 -I
   python/tools/bots_table.py <dir>` makes the table.
+- `python3 -I python/tools/bots_compare.py <game> <before> [<after>]`: whether a change to the bots made anything worse, on
+  every map (below).
 - `drive_all`, `fire_all`, `fire_kits`: every vehicle of a level driven, every weapon fired, every kit's weapons, with
   what moved, hit and broke.
+
+## Did a change to the bots break something?
+
+`python/tools/bots_compare.py` builds two git revisions (or one and the working tree), has both play the same seeds on every
+map and reports kills by and of each class (scout, tank, plane...), vehicles lost and how, flags taken, odd behaviour,
+and each vehicle's kills and losses:
+
+    python3 -I python/tools/bots_compare.py <game> main my-branch                # every map; hours the first time
+    python3 -I python/tools/bots_compare.py <game> main --maps Midway,Wake       # the working tree, two maps
+    python3 -I python/tools/bots_compare.py <game> main --seeds 2 --confirm 0    # a first look, nothing proven
+
+It exits with 1 if something got worse. A round is deterministic, a comparison of bots is not a matter of one round: a map that
+comes out identical was not touched, but on one that was, a bot that steps aside changes everything after it. So what looks
+different in the first rounds is only a suspect, judged on fresh ones. What looks worse both times without being proven is listed as
+"not settled": give that map more rounds (`--maps Midway --confirm 24`; those already played are kept). It finds large regressions on a single map and smaller ones over
+all of them; a small one on a single map needs more `--seeds`. Rounds are kept in `data/out/bots_compare`, so a second branch
+against the same `main` takes half as long, and a stopped run goes on where it was. It needs the game's files, so CI cannot run it.
 
 ## Determinism
 

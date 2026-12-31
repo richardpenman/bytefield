@@ -2,7 +2,9 @@
 //! tends to die, which way into a flag works): the deaths (where, from what, how far from the killer), the vehicles lost, the flags
 //! taken, every arrival at a flag the side does not hold (the sector it came in from, its last positions, whether it was taken) and
 //! the time each side spent in each cell, on foot and in vehicles (deaths per second of presence need the seconds), and the hits
-//! on soldiers (when, by whom, on whom, how much: a fight's accuracy needs the hits that killed no one too).
+//! on soldiers (when, by whom, on whom, how much: a fight's accuracy needs the hits that killed no one too). Deaths and losses say
+//! with what kit and in what vehicle, on either end, and `time` how long each side was at each: what
+//! `python/tools/bots_compare.py` sets one version of the bots against another by.
 //!
 //! It only reads the sim ([`RoundEvents::step`] after each [`crate::Sim::step`]): the round is the same with or without it. Maps are
 //! `BTreeMap`s, so the same round gives the same output.
@@ -42,6 +44,18 @@ fn mount(s: &Sim, soldier: usize) -> &'static str {
         Some(VehicleClass::Walker) => "walker",
         Some(VehicleClass::Other) => "other",
     }
+}
+
+/// The kit a player chose, by its template's name (one picked up from the ground does not count).
+fn kit(s: &Sim, player: usize) -> Option<String> {
+    let p = &s.players[player];
+    s.team_kit(p.team, p.kit)
+}
+
+/// The vehicle a player is in, by its template's name.
+fn riding(s: &Sim, player: usize) -> Option<String> {
+    let v = s.vehicles.get(s.players[player].soldier?)?.entry.inside?;
+    Some(s.vehicles.get(v)?.template.clone())
 }
 
 fn source(s: Source) -> &'static str {
@@ -90,6 +104,8 @@ struct Seen {
     inside: Option<usize>,
     pos: [f32; 3],
     mount: &'static str,
+    kit: Option<String>,
+    vehicle: Option<String>,
     /// the approach under way: flag, when and where it started
     approach: Option<(usize, f64, [f32; 3])>,
     path: Vec<[f32; 3]>,
@@ -114,6 +130,8 @@ pub struct RoundEvents {
     hits: Vec<Value>,
     /// (side, mounted, cell x, cell z) -> seconds
     presence: BTreeMap<(u32, bool, i32, i32), u32>,
+    /// (side, class of vehicle or `foot`, kit on foot or vehicle) -> seconds
+    time: BTreeMap<(u32, &'static str, String), u32>,
 }
 
 impl RoundEvents {
@@ -143,8 +161,10 @@ impl RoundEvents {
             let Some(v) = s.vehicles.get(e.vehicle) else { continue };
             if e.hp <= 0.0 && e.status.is_some() && !v.has_soldier_contact() {
                 if let Some(&team) = self.crew.get(&e.vehicle) {
-                    let by_team = e.by.and_then(|b| Self::who(s, &soldier_of, b)).map(|k| s.players[k].team);
-                    self.losses.push(json!({"t": t, "team": team, "class": format!("{:?}", VehicleClass::of(v)).to_ascii_lowercase(), "pos": xz(v.craft.body.pos), "source": source(e.source), "by_team": by_team}));
+                    let by = e.by.and_then(|b| Self::who(s, &soldier_of, b));
+                    let by_team = by.map(|k| s.players[k].team);
+                    let by_mount = by.and_then(|k| s.players[k].soldier).map(|i| mount(s, i));
+                    self.losses.push(json!({"t": t, "team": team, "vehicle": v.template, "by": by, "by_mount": by_mount, "by_kit": by.and_then(|k| kit(s, k)), "by_vehicle": by.and_then(|k| riding(s, k)), "class": format!("{:?}", VehicleClass::of(v)).to_ascii_lowercase(), "pos": xz(v.craft.body.pos), "source": source(e.source), "by_team": by_team}));
                 }
             }
         }
@@ -182,7 +202,7 @@ impl RoundEvents {
                     Some((b, kk)) => (Some(s.players[kk].team), s.vehicles.get(b).map(|v| v.craft.body.pos), s.players[kk].soldier.map(|i| mount(s, i))),
                     None => (None, None, None),
                 };
-                let mut ev = json!({"t": t, "player": k, "team": team, "pos": xz(was.pos), "mount": was.mount, "source": hit.map(|h| source(h.2)), "killer": killer.map(|x| x.1), "killer_team": kteam, "killer_mount": kmount});
+                let mut ev = json!({"t": t, "player": k, "team": team, "pos": xz(was.pos), "mount": was.mount, "source": hit.map(|h| source(h.2)), "killer": killer.map(|x| x.1), "killer_team": kteam, "killer_mount": kmount, "kit": was.kit, "vehicle": was.vehicle, "killer_kit": killer.and_then(|x| kit(s, x.1)), "killer_vehicle": killer.and_then(|x| riding(s, x.1))});
                 if let Some(kp) = kpos {
                     ev["killer_pos"] = json!(xz(kp));
                     ev["distance"] = json!(r1(d2(kp, was.pos)));
@@ -207,6 +227,10 @@ impl RoundEvents {
             me.inside = v.entry.inside;
             me.pos = pos;
             me.mount = mount(s, i);
+            if second || me.kit.is_none() {
+                me.kit = kit(s, k);
+            }
+            me.vehicle = riding(s, k);
             if !(1..=2).contains(&team) {
                 continue;
             }
@@ -220,6 +244,7 @@ impl RoundEvents {
             if second {
                 let cell = ((pos[0] / CELL_M).floor() as i32, (pos[2] / CELL_M).floor() as i32);
                 *self.presence.entry((team, me.inside.is_some(), cell.0, cell.1)).or_insert(0) += 1;
+                *self.time.entry((team, me.mount, me.vehicle.clone().or(me.kit.clone()).unwrap_or_default())).or_insert(0) += 1;
                 if let Some(w) = me.inside {
                     self.crew.insert(w, team);
                 }
@@ -270,7 +295,7 @@ impl RoundEvents {
 
     /// The events, as JSON: `deaths`, `losses`, `captures`, `arrivals` (the ones still open at the end as `open`), `presence`
     /// (`[side, mounted, cell x, cell z, seconds]`, cells of [`CELL_M`]) and `hits` on soldiers (`[t, by player, on player,
-    /// amount, source]`).
+    /// amount, source]`) and `time` (`[side, class of vehicle or foot, vehicle or kit, seconds]`).
     pub fn finish(mut self, s: &Sim) -> Value {
         let t = s.clock.steps as f64 / 30.0;
         for a in std::mem::take(&mut self.open).into_values() {
@@ -278,6 +303,7 @@ impl RoundEvents {
         }
         let flags: Vec<Value> = s.modes.conquest.as_ref().map_or(Vec::new(), |c| c.points.iter().map(|f| json!({"pos": xz(f.pos), "radius": f.template.radius, "takeable": !f.template.unable_to_change_team})).collect());
         let presence: Vec<Value> = self.presence.iter().map(|(&(team, m, x, z), &n)| json!([team, m, x, z, n])).collect();
-        json!({"format": 1, "cell_m": CELL_M, "flags": flags, "deaths": self.deaths, "losses": self.losses, "captures": self.captures, "arrivals": self.arrivals, "presence": presence, "hits": self.hits})
+        let time: Vec<Value> = self.time.iter().map(|((team, m, what), n)| json!([team, m, what, n])).collect();
+        json!({"format": 2, "time": time, "cell_m": CELL_M, "flags": flags, "deaths": self.deaths, "losses": self.losses, "captures": self.captures, "arrivals": self.arrivals, "presence": presence, "hits": self.hits})
     }
 }

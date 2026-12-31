@@ -80,6 +80,16 @@ fn round_events_add_up_and_leave_the_round_alone() {
         seconds[p[0].as_u64().unwrap() as usize - 1] += p[4].as_u64().unwrap();
     }
     assert_eq!(seconds, alive.map(u64::from), "presence seconds are not the alive seconds");
+    // and the same seconds by what they were at
+    let mut at = [0u64; 2];
+    for p in ev["time"].as_array().unwrap() {
+        at[p[0].as_u64().unwrap() as usize - 1] += p[3].as_u64().unwrap();
+    }
+    assert_eq!(at, seconds, "the seconds by class are not the alive seconds");
+    for d in deaths {
+        assert_eq!(d["mount"].as_str() == Some("foot"), d["vehicle"].is_null(), "in a vehicle, it is named: {d}");
+        assert_eq!(d["killer"].is_null(), d["killer_kit"].is_null(), "a killer has a kit: {d}");
+    }
     // the hits on soldiers: by and on a player who is in the round, and every enemy killed by a hit was hit by its killer first
     let hits = ev["hits"].as_array().unwrap();
     for h in hits {
