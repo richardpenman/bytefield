@@ -68,7 +68,9 @@ and each vehicle's kills and losses:
 It exits with 1 if something got worse. A round is deterministic, a comparison of bots is not a matter of one round: a map that
 comes out identical was not touched, but on one that was, a bot that steps aside changes everything after it. So what looks
 different in the first rounds is only a suspect, judged on fresh ones. What looks worse both times without being proven is listed as
-"not settled": give that map more rounds (`--maps Midway --confirm 24`; those already played are kept). It finds large regressions on a single map and smaller ones over
+"not settled": give that map more rounds (`--maps Midway --confirm 24`; those already played are kept). Do the same before
+acting on a WORSE: planes on Market Garden once went from 3.0 kills a round to 0.4 over 8 rounds (p < 0.001), and over 24 there
+was no difference. It finds large regressions on a single map and smaller ones over
 all of them; a small one on a single map needs more `--seeds`. Rounds are kept in `data/out/bots_compare`, so a second branch
 against the same `main` takes half as long, and a stopped run goes on where it was. It needs the game's files, so CI cannot run it.
 
