@@ -626,7 +626,8 @@ fn vehicle_setup(mut commands: Commands, g: Res<Game>, mut cache: ResMut<Cache>,
         }
     }
     // the supply icons, down the right edge (measured: Humvee seat 2 and M3A1, heal at 302 and ammo at 442; repair at 372, M3A1 by a repairpoint)
-    for (i, (n, y)) in [("icon_heal", 302.0), ("icon_repair", 372.0), ("icon_reload", 442.0)].into_iter().enumerate() {
+    // and the signs: the flag at 230, the mine where the heal icon goes (measured on videos of the original, `bytefield_sim::signs`)
+    for (i, (n, y)) in [("icon_heal", 302.0), ("icon_repair", 372.0), ("icon_reload", 442.0), ("icon_flag", 230.0), ("icon_mine", 302.0)].into_iter().enumerate() {
         commands.spawn((place(720.0, y, 64.0, 64.0), pic(n), Visibility::Hidden, SupplyIcon(i)));
     }
     // the turret: the back, the hull turning on it (centred), the gun up
@@ -701,7 +702,7 @@ fn foot_side(g: Res<Game>, mut bars: Query<(&FootSide, &mut Visibility)>, mut cl
     }
 }
 
-/// One of the supply icons on the right (`ShowHealIcon`, `ShowRepairIcon`, ammo): 0, 1, 2.
+/// One of the supply icons on the right (`ShowHealIcon`, `ShowRepairIcon`, ammo): 0, 1, 2; the signs of a flag and of a mine: 3, 4.
 #[derive(Component, Clone, Copy)]
 struct SupplyIcon(usize);
 
@@ -709,7 +710,9 @@ struct SupplyIcon(usize);
 /// On a server too: the copy has the level's depots and its vehicles'.
 fn supply(g: Res<Game>, mut icons: Query<(&SupplyIcon, &mut Visibility)>) {
     let s = g.session.sim.supply_icons(g.player);
-    let on = [s.heal, s.repair, s.ammo];
+    let signs = g.session.sim.signs(g.player);
+    // (the heal and the mine have the same place: the warning first. HYPOTHESIS)
+    let on = [s.heal && !signs.mine, s.repair, s.ammo, signs.flag, signs.mine];
     for (i, mut v) in icons.iter_mut() {
         let want = if on[i.0] { Visibility::Inherited } else { Visibility::Hidden };
         if *v != want {

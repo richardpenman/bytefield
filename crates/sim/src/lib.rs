@@ -53,6 +53,7 @@ pub mod radio;
 pub mod ref2;
 pub mod rigid;
 pub mod scout;
+pub mod signs;
 pub mod sonar;
 pub mod replica;
 pub mod round;
