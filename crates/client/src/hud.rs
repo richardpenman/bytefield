@@ -89,7 +89,7 @@ pub struct HudPlugin;
 
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, font).add_systems(Update, (setup.run_if(resource_added::<Game>), (update, update_mode).run_if(resource_exists::<Game>)).chain());
+        app.add_systems(Startup, font).add_systems(Update, (setup.run_if(resource_added::<Game>), (update, update_mode, size_cross).run_if(resource_exists::<Game>)).chain());
     }
 }
 
@@ -134,12 +134,12 @@ fn setup(mut commands: Commands, mono: Res<Mono>) {
     // The original's cross (measured at 1024×768): a 2×2 dot in the middle
     // and four arms 2 px thick, 13 px long, from 5 px off the dot. Black: `game.setCrossHairColor 256 256 0` of
     // the default settings wraps to 0 in a byte. Level 2 (from the picture).
-    // The arms move out with the weapon's deviation. TODO: the size at other resolutions.
+    // The arms move out with the weapon's deviation. On a larger window it grows ([`size_cross`]).
     let black = BackgroundColor(Color::BLACK);
     let bar = |left: f32, top: f32, w: f32, h: f32| (Node { position_type: PositionType::Absolute, left: Val::Px(left), top: Val::Px(top), width: Val::Px(w), height: Val::Px(h), ..default() }, black);
     let group = |small: bool| (Node { position_type: PositionType::Absolute, ..default() }, CrossGroup(small), Visibility::Hidden);
     commands
-        .spawn((Node { position_type: PositionType::Absolute, left: Val::Percent(50.0), top: Val::Percent(50.0), ..default() }, Cross))
+        .spawn((Node { position_type: PositionType::Absolute, left: Val::Percent(50.0), top: Val::Percent(50.0), ..default() }, bevy::ui::UiTransform::IDENTITY, Cross))
         .with_children(|c| {
             for dash in crate::hit_mark::dashes() {
                 c.spawn(dash);
@@ -652,6 +652,26 @@ fn update(
     }
 }
 
+/// How many times larger than at 1024×768 the cross and the hit's dashes are in a window of this size.
+///
+/// The original draws its screen for 800×600 and stretches it: in a player's video of it at 1920×1080 (archive.org,
+/// `youtube-CL_hD0WilSA`, 118 s) the arms end some 35 px to the sides of the middle and 27 px above and below it, 15 of its 600 lines,
+/// as the 18 px at 1024×768 are. Here it keeps its shape, and is no smaller than at 1024×768, as the rest of the HUD.
+// HYPOTHESIS: the video was played at that size, not made larger afterwards.
+fn cross_size(w: f32, h: f32) -> f32 {
+    (w / 1024.0).min(h / 768.0).max(1.0)
+}
+
+fn size_cross(windows: Query<&Window>, mut cross: Query<&mut bevy::ui::UiTransform, With<Cross>>) {
+    let Ok(w) = windows.single() else { return };
+    let want = Vec2::splat(cross_size(w.width(), w.height()));
+    for mut t in cross.iter_mut() {
+        if t.scale != want {
+            t.scale = want;
+        }
+    }
+}
+
 /// Which cross the player's weapon in hand, or its seat's PlayerControlObject, draws: `setCrossHairType` (the client's
 /// parser: `CHTNone` 0, `CHTIcon` 1, `CHTCrossHair` 2). `CHTIcon` draws the small cross (in
 /// 17 of 17 planes, the AC-130's seats, the knife; the SBD's seat 1 over its sight, which was once taken for none).
@@ -693,5 +713,17 @@ fn cross_hair(g: &Game) -> Option<CrossKind> {
         }
         Some("chticon" | "icon") => Some(CrossKind::Small),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_cross_grows_with_the_window() {
+        use super::cross_size;
+        assert_eq!(cross_size(1024.0, 768.0), 1.0);
+        assert_eq!(cross_size(800.0, 600.0), 1.0, "no smaller");
+        assert_eq!(cross_size(1920.0, 1080.0), 1080.0 / 768.0, "by the height of a wide one");
+        assert_eq!(cross_size(1280.0, 1536.0), 1.25, "by the width of a tall one");
     }
 }
