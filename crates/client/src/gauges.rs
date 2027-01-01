@@ -112,6 +112,12 @@ struct Stance;
 struct TicketFlag(usize);
 #[derive(Component)]
 struct TicketText(usize);
+/// The red over the tickets of a side that loses them for the flags it does not hold.
+#[derive(Component)]
+struct TicketBlink(usize);
+/// How long it is there, and then not, s. Measured on two videos of the original on archive.org (youtube-7y0eW_gkLxk, Kharkov;
+/// youtube-WJv6ol4XNSE, the Philippines): 0.63 and 0.68 s a turn, half of it red; white under it turned (255, 135, 125).
+const TICKET_BLINK: f64 = 1.0 / 3.0;
 #[derive(Component)]
 struct RadioRow;
 #[derive(Component)]
@@ -139,7 +145,7 @@ pub struct GaugesPlugin;
 
 impl Plugin for GaugesPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, ((setup, vehicle_setup).run_if(resource_added::<Game>), (update, foot_side, top, vehicle, supply).run_if(resource_exists::<Game>)).chain());
+        app.add_systems(Update, ((setup, vehicle_setup).run_if(resource_added::<Game>), (update, foot_side, top, ticket_blink, vehicle, supply).run_if(resource_exists::<Game>)).chain());
     }
 }
 
@@ -243,6 +249,11 @@ fn setup(mut commands: Commands, g: Res<Game>, mut cache: ResMut<Cache>, mut ima
             crate::bmfont::BmText::new("Trebuchet MS14", crate::minimap::team_color(team as u32), K, 60.0 * K, Justify::Right, true),
             TicketText(team),
         ));
+    }
+    // and the red over a side's box, its flag and its count, while it bleeds (inside the picture's frames)
+    for (team, right) in [(2, 114.0), (1, 7.0)] {
+        let at = Node { position_type: PositionType::Absolute, right: Val::Px(right * K), top: Val::Px(7.0 * K), width: Val::Px(63.0 * K), height: Val::Px(18.0 * K), ..default() };
+        commands.spawn((at, BackgroundColor(Color::srgba(1.0, 0.0, 0.0, 0.5)), Visibility::Hidden, TicketBlink(team)));
     }
     // the radio's menus, F1–F8 (`RadioMenu`: two rows of four, 65 apart, at 30 and 330)
     commands
@@ -699,6 +710,15 @@ fn foot_side(g: Res<Game>, mut bars: Query<(&FootSide, &mut Visibility)>, mut cl
         if heat == Some(c.0) && n.height != h {
             n.height = h;
         }
+    }
+}
+
+fn ticket_blink(g: Res<Game>, mut blinks: Query<(&TicketBlink, &mut Visibility)>) {
+    let sim = &g.session.sim;
+    let on = sim.round.playing && (sim.clock.time / TICKET_BLINK) as u64 % 2 == 0;
+    for (b, mut v) in blinks.iter_mut() {
+        let want = if on && sim.modes.conquest.as_ref().is_some_and(|c| c.bleeding(b.0)) { Visibility::Inherited } else { Visibility::Hidden };
+        v.set_if_neq(want);
     }
 }
 

@@ -669,6 +669,20 @@ impl Conquest {
         out
     }
 
+    /// What the points each side holds weigh.
+    fn areas(&self) -> [u32; 2] {
+        let mut area = [0u32; 2];
+        for p in self.points.iter().filter(|p| (1..=2).contains(&p.team)) {
+            area[p.team as usize - 1] += p.template.area_value[p.team as usize - 1];
+        }
+        area
+    }
+
+    /// Whether `team` (1 or 2) is losing tickets for what the other side holds: its count blinks on the HUD.
+    pub fn bleeding(&self, team: usize) -> bool {
+        self.bleed && self.areas()[2 - team] > 99
+    }
+
     /// The ticket bleed of `gameStatusPlaying` (conquest, coop, objective mode). For each team
     /// (team 2 first): with spawn groups, the other's area value (of the points it holds) over 99
     /// makes its timer run (by dt; by area/100 × dt only when it was looked for alive players and
@@ -676,14 +690,7 @@ impl Conquest {
     /// no group it can get), the timer runs and the tickets go at the end rate. When the timer
     /// passes 0, the tickets it covers go at once.
     fn tickets_frame(&mut self, dt: f32, players: &[Player]) {
-        let mut area = [0u32; 2];
-        for p in &self.points {
-            match p.team {
-                1 => area[0] += p.template.area_value[0],
-                2 => area[1] += p.template.area_value[1],
-                _ => {}
-            }
-        }
+        let area = self.areas();
         let g = [self.groups_of(1), self.groups_of(2)];
         let no_spawn = [g[0] == 0 && !self.can_get_a_group(1), g[1] == 0 && !self.can_get_a_group(2)];
         // "nobody alive": only looked at when a team has no group (else it stays true)
@@ -789,6 +796,26 @@ mod tests {
         let (ev, _) = run(&mut p, &[(2, [1.0, 0.0, 0.0]), (1, [2.0, 0.0, 0.0])], 30, &mut groups);
         assert_eq!(ev, vec![CpEvent::Lost(2)]);
         assert_eq!((p.team, p.status), (0, CpStatus::Neutral));
+    }
+
+    /// Two flags worth 50 each: the side without them bleeds, for as long as it takes one back.
+    #[test]
+    fn a_side_bleeds_while_the_other_holds_enough() {
+        let Some(game) = bytefield_testdata::base() else { return };
+        let w = crate::World::load(&game, "bf1942", "El_Alamein", "conquest").unwrap();
+        let mut c = Conquest::from_db(&w.db);
+        c.points = vec![point(1), point(1)];
+        assert_eq!((c.bleeding(1), c.bleeding(2)), (false, true));
+        let (own, theirs) = (c.tickets[0], c.tickets[1]);
+        for _ in 0..1200 {
+            c.tickets_frame(0.1, &[(1, [0.0; 3]), (2, [0.0; 3])]);
+        }
+        assert!(c.tickets[0] == own && c.tickets[1] < theirs, "{:?}", c.tickets);
+        c.points[0].team = 2;
+        assert_eq!((c.bleeding(1), c.bleeding(2)), (false, false));
+        c.points[0].team = 1;
+        c.bleed = false;
+        assert!(!c.bleeding(2), "capture the flag has none");
     }
 
     #[test]
