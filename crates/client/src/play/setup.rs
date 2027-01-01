@@ -15,6 +15,8 @@ pub struct Setup {
     pub invert_y: bool,
     /// bots to add (`bytefield_sim::bots`), half in each team, kits in turn
     pub bots: usize,
+    /// a single player's battle's: the bots' skills, the tickets the player's death costs and the sides' sizes
+    pub difficulty: Option<crate::campaign::Difficulty>,
     /// friendly fire and the nose camera, in a round of one's own (on a server, its: the snapshot carries them)
     pub rules: bytefield_sim::damage::ServerRules,
     /// `--welcome`'s lines (on a server, its `Welcome`'s)
@@ -47,6 +49,10 @@ pub fn start(s: Setup, commands: &mut Commands) {
     // `game.serverAxisTeamRatio`/`serverAlliedTeamRatio` (1 and 1): BYTEFIELD_TEAM_RATIO=<team 1>:<team 2>
     if let Some((a, b)) = std::env::var("BYTEFIELD_TEAM_RATIO").ok().and_then(|v| v.split_once(':').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))) {
         sim.rules.team_ratio = [a, b];
+    }
+    if let Some(d) = s.difficulty {
+        sim.rules.team_ratio = d.team_ratio(s.team);
+        sim.rules.tickets_per_death = d.tickets_per_death();
     }
     // `game.serverAutoBalanceTeams` (0): BYTEFIELD_AUTO_BALANCE=1
     sim.rules.auto_balance = std::env::var("BYTEFIELD_AUTO_BALANCE").is_ok_and(|v| v == "1");
@@ -98,6 +104,11 @@ pub fn start(s: Setup, commands: &mut Commands) {
         // (timed: in a browser, with no disk to cache them on, their navigation mesh and cover points are made at each load)
         let started = bevy::platform::time::Instant::now();
         sim.enable_bots();
+        if let Some(d) = s.difficulty.filter(|d| *d != crate::campaign::Difficulty::Normal) {
+            for team in [1, 2] {
+                sim.set_minds(team, bytefield_sim::bots::mind(d.mind(), &s.world.level.name, 0));
+            }
+        }
         // to film a mind against another (as `tournament3 --a --b`): BYTEFIELD_MINDS="1=bots:cover-fight;2=bots"
         if let Ok(v) = std::env::var("BYTEFIELD_MINDS") {
             let level = s.world.level.name.clone();
@@ -113,7 +124,8 @@ pub fn start(s: Setup, commands: &mut Commands) {
             let p = sim.join(0, true);
             sim.players[p].kit = (i / 2) % 5;
         }
-        info!("bots: {} joined in {:.1} s", s.bots, started.elapsed().as_secs_f32());
+        let side = |t| sim.players.iter().filter(|p| p.team == t).count();
+        info!("bots: {} joined in {:.1} s: {} players against {}, a person's death costs {}", s.bots, started.elapsed().as_secs_f32(), side(1), side(2), sim.rules.tickets_per_death);
     }
     info!("{n} vehicles; the player in team {team}{}", if s.net.is_some() { " (on a server)" } else { "" });
     let cam = crate::level::before_spawn_camera(s.world, team);

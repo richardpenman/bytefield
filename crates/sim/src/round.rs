@@ -46,6 +46,8 @@ pub struct RoundRules {
     /// `game.setTeamRatio` (`GameServer` +700; 1 and 1): the share of the players each team
     /// gets as they join (`serverAxisTeamRatio` team 1's, `serverAlliedTeamRatio` team 2's)
     pub team_ratio: [f32; 2],
+    /// the tickets a person's death costs (`setTicketLosePerDeath`); a bot's is always one
+    pub tickets_per_death: i32,
     /// `game.serverAutoBalanceTeams` (off): a dead human goes over to the shorter team
     pub auto_balance: bool,
     /// The places the server fills with bots (`autoSpawnBots`; 0: none, as a bench round's fixed
@@ -73,6 +75,7 @@ impl Default for RoundRules {
             server: crate::damage::ServerRules::default(),
             welcome: Vec::new(),
             team_ratio: [1.0, 1.0],
+            tickets_per_death: crate::players::TICKETS_PER_DEATH,
             auto_balance: false,
             bot_places: 0,
             time_limit: 0,

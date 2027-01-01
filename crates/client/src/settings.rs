@@ -25,6 +25,8 @@ pub struct Settings {
     /// CREATE GAME's FRIENDLY FIRE, % (`serverSoldierFriendlyFire` and `serverVehicleFriendlyFire`; 100 in the game's `ServerSettings.con`)
     pub friendly_fire: u32,
     pub last_server: String,
+    /// of a single player's battles
+    pub difficulty: crate::campaign::Difficulty,
     /// the single player campaign (`campaign::Progress::write`)
     pub campaign: crate::campaign::Progress,
     /// the world's vertical field of view, degrees (the original's 1 radian: `play::WORLD_FOV`)
@@ -55,6 +57,7 @@ impl Default for Settings {
             bots: 16,
             friendly_fire: 100,
             last_server: String::new(),
+            difficulty: Default::default(),
             campaign: Default::default(),
             fov: crate::play::WORLD_FOV_DEG,
             vsync: true,
@@ -111,6 +114,7 @@ impl Settings {
                 "bots" => s.bots = v.parse().ok().map_or(s.bots, |b: u32| b.min(64)),
                 "friendly_fire" => s.friendly_fire = v.parse().ok().map_or(s.friendly_fire, |f: u32| f.min(100)),
                 "last_server" => s.last_server = v.into(),
+                "difficulty" => s.difficulty = crate::campaign::Difficulty::by_name(v).unwrap_or_default(),
                 "campaign" => s.campaign = crate::campaign::Progress::parse(v),
                 "fov" => s.fov = v.parse().ok().filter(|x: &f32| x.is_finite()).map_or(s.fov, |x| x.clamp(30.0, 120.0)),
                 "vsync" => s.vsync = v == "1" || v.eq_ignore_ascii_case("true"),
@@ -135,8 +139,8 @@ impl Settings {
 
     pub fn write(&self) -> String {
         format!(
-            "# bytefield\nsens={}\ninvert_y={}\nvolume={}\nlang={}\nname={}\nlast_mod={}\nlast_level={}\nlast_mode={}\nteam={}\nbots={}\nfriendly_fire={}\nlast_server={}\ncampaign={}\nfov={}\nvsync={}\nfullscreen={}\ncompute_threads={}\n",
-            self.sens, self.invert_y as u8, self.volume, self.lang, self.name, self.last_mod, self.last_level, self.last_mode, self.team, self.bots, self.friendly_fire, self.last_server, self.campaign.write(), self.fov, self.vsync as u8, self.fullscreen as u8, self.compute_threads
+            "# bytefield\nsens={}\ninvert_y={}\nvolume={}\nlang={}\nname={}\nlast_mod={}\nlast_level={}\nlast_mode={}\nteam={}\nbots={}\nfriendly_fire={}\nlast_server={}\ndifficulty={}\ncampaign={}\nfov={}\nvsync={}\nfullscreen={}\ncompute_threads={}\n",
+            self.sens, self.invert_y as u8, self.volume, self.lang, self.name, self.last_mod, self.last_level, self.last_mode, self.team, self.bots, self.friendly_fire, self.last_server, self.difficulty.name(), self.campaign.write(), self.fov, self.vsync as u8, self.fullscreen as u8, self.compute_threads
         )
     }
 
@@ -263,7 +267,7 @@ mod tests {
 
     #[test]
     fn there_and_back() {
-        let s = Settings { sens: 1.5, invert_y: true, volume: 0.25, lang: "English".into(), name: "x".into(), last_mod: "DC_Final".into(), last_level: "DC_Basrahs_Edge".into(), last_mode: "coop".into(), team: 2, bots: 8, friendly_fire: 40, last_server: "10.0.0.2:14567".into(), campaign: crate::campaign::Progress::parse("2:TvD"), fov: 75.0, compute_threads: 6, vsync: false, fullscreen: false, content: Default::default() };
+        let s = Settings { sens: 1.5, invert_y: true, volume: 0.25, lang: "English".into(), name: "x".into(), last_mod: "DC_Final".into(), last_level: "DC_Basrahs_Edge".into(), last_mode: "coop".into(), team: 2, bots: 8, friendly_fire: 40, last_server: "10.0.0.2:14567".into(), difficulty: crate::campaign::Difficulty::Hard, campaign: crate::campaign::Progress::parse("2:TvD"), fov: 75.0, compute_threads: 6, vsync: false, fullscreen: false, content: Default::default() };
         assert_eq!(Settings::parse(&s.write()), s);
     }
 

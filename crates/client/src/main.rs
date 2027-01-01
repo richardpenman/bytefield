@@ -83,6 +83,8 @@ struct Args {
     at: Option<Vec3>,
     look: Option<Vec3>,
     team: u32,
+    /// a single player's battle's (`--difficulty easy|normal|hard`)
+    difficulty: Option<campaign::Difficulty>,
     kit: usize,
     /// the first spawn waits for the player's choice: `--choose` yes, `--kit` no (None: unless
     /// a script or a screenshot)
@@ -244,6 +246,7 @@ fn parse_args() -> Result<Args, String> {
         at: v3(opt("--at")),
         look: v3(opt("--look")),
         team: num("--team")?.unwrap_or(1).clamp(0, 2) as u32,
+        difficulty: opt("--difficulty").map(|d| campaign::Difficulty::by_name(&d).ok_or(format!("--difficulty: easy, normal or hard, not {d}"))).transpose()?,
         kit: num("--kit")?.unwrap_or(0) as usize,
         choose: if flag("--choose") { Some(true) } else { num("--kit")?.map(|_| false) },
         third_person: flag("--third-person"),
@@ -339,6 +342,10 @@ fn from_menu(chosen: Res<menu::Chosen>, playing: Option<Res<campaign::Playing>>,
     args.rules = args.rules.with_friendly_fire(chosen.friendly_fire as f32);
     // the ticket's command line: the round alone, as the menu chose it
     args.argv = replay::menu_argv(&args.argv, &args.mod_name, &args.level, &args.mode, args.team, args.bots, chosen.friendly_fire);
+    args.difficulty = chosen.difficulty;
+    if let Some(d) = args.difficulty {
+        args.argv.extend(["--difficulty".into(), d.name().into()]);
+    }
     sp.commands.remove_resource::<menu::Chosen>();
     let (game, mod_name) = (args.game.clone(), args.mod_name.clone());
     let page = match playing.as_ref().map(|p| p.battle) {
@@ -543,7 +550,7 @@ fn launch(mut args: Args, sp: &mut Spawn, preloaded: Option<Box<World>>) -> Resu
     let on_orig = false;
     let choose = !on_orig && args.choose.unwrap_or(args.script.is_none() && args.screenshot.is_none() && args.steps.is_none());
     replay::set_launch(args.argv.clone(), choose);
-    play::start(play::Setup { world, team: args.team, kit: args.kit, kit_given: args.choose == Some(false), script: args.script, third_person: args.third_person || args.chase_yaw != 0.0, chase_yaw: args.chase_yaw, fixed: args.at.map(|at| level::free_camera(world, at, args.look.unwrap_or(at + Vec3::Z * 100.0))), sens: args.sens.unwrap_or(1.0), invert_y: args.invert_y, bots: args.bots, rules: args.rules, welcome: args.welcome,
+    play::start(play::Setup { world, team: args.team, kit: args.kit, kit_given: args.choose == Some(false), script: args.script, third_person: args.third_person || args.chase_yaw != 0.0, chase_yaw: args.chase_yaw, fixed: args.at.map(|at| level::free_camera(world, at, args.look.unwrap_or(at + Vec3::Z * 100.0))), sens: args.sens.unwrap_or(1.0), invert_y: args.invert_y, bots: args.bots, difficulty: args.difficulty, rules: args.rules, welcome: args.welcome,
         choose, net, replay: args.replay.clone(),
     }, commands);
     Ok(())

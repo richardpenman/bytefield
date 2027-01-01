@@ -58,7 +58,8 @@ pub const DAMAGE_FOR_BEING_OUTSIDE: f32 = 5.0;
 /// The server's setting of material to give damage (the constructor's value): the terrain material that counts as outside.
 pub const MATERIAL_TO_GIVE_DAMAGE: u32 = 7;
 
-/// `setTicketLosePerDeath`: tickets a human player's death costs its team (1).
+/// `setTicketLosePerDeath`: tickets a human player's death costs its team (1), unless the rules say another number
+/// (`RoundRules::tickets_per_death`).
 pub const TICKETS_PER_DEATH: i32 = 1;
 /// `killPlayer` keeps the time to a spawn within 0..127 s.
 pub const MAX_SPAWN_TIME: f32 = 127.0;
@@ -653,15 +654,16 @@ impl crate::Sim<'_> {
                 // attackers' only, from their own count, not the scaled one, per the objective manager's
                 // `defenderLoseTicketsOnDeath` false and `attackerLoseTicketsOnDeath` true)
                 let defender = self.modes.objectives.as_ref().map(|o| o.defender);
+                let cost = if ai { 1 } else { self.rules.tickets_per_death };
                 if let Some(c) = self.modes.conquest.as_mut().filter(|c| c.bleed)
                     && (1..=2).contains(&team)
                     && defender != Some(team)
                 {
                     if let Some(n) = c.normal.as_mut() {
-                        n[team as usize - 1] -= TICKETS_PER_DEATH;
+                        n[team as usize - 1] -= cost;
                     } else {
                         let t = &mut c.tickets[team as usize - 1];
-                        *t = if ai { (*t - 1).max(0) } else { *t - TICKETS_PER_DEATH };
+                        *t = if ai { (*t - 1).max(0) } else { *t - cost };
                     }
                 }
                 self.journal.player_log.push((step, k, PlayerEvent::Died(sol.unwrap_or(usize::MAX))));
@@ -912,6 +914,36 @@ mod tests {
         let k = c.groups.values().flat_map(|g| &g.spawns).find_map(|p| p.on).unwrap().0;
         let (a, b) = (s.vehicles[i].craft.body.pos, s.vehicles[k].craft.body.pos);
         assert!(((a[0] - b[0]).powi(2) + (a[2] - b[2]).powi(2)).sqrt() < 200.0, "{} at {a:?}, the ship at {b:?}", s.vehicles[i].template);
+    }
+
+    /// The tickets a death costs: one for a bot's, the rules' for a person's.
+    #[test]
+    fn a_persons_death_costs_what_the_rules_say() {
+        let game = bytefield_testdata::require!(Base);
+        let w = crate::World::load(&game, "bf1942", "Battleaxe", "singleplayerallied").unwrap();
+        for cost in [1, 3] {
+            let mut s = crate::Sim::new(&w, 1.0 / 30.0);
+            s.round.playing = true;
+            s.start_conquest();
+            s.rules.tickets_per_death = cost;
+            let (person, bot) = (s.add_player(2, "BritishSoldier", false), s.add_player(1, "GermanSoldier", true));
+            for _ in 0..60 * 30 {
+                s.step();
+                if s.players[person].alive && s.players[bot].alive {
+                    break;
+                }
+            }
+            s.modes.conquest.as_mut().unwrap().bleed = true;
+            let before = s.modes.conquest.as_ref().unwrap().tickets;
+            for p in [person, bot] {
+                assert!(s.players[p].alive, "player {p} never spawned");
+                let i = s.players[p].soldier.unwrap();
+                s.vehicles[i].removed = true;
+            }
+            s.step();
+            let after = s.modes.conquest.as_ref().unwrap().tickets;
+            assert_eq!([before[0] - after[0], before[1] - after[1]], [1, cost]);
+        }
     }
 
     /// `GlobalSpawnGroups.con` (groups 64 on, the ones vehicles carry) runs from the game's

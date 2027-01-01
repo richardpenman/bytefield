@@ -81,6 +81,56 @@ impl Rating {
     }
 }
 
+/// How hard a single player's battle is (`SINGLEPLAYER_DIFFICULTY`). The manual says what it is made of: the bots' skills, the tickets the
+/// player's own death costs, and how many enemies there are for each friend.
+// HYPOTHESIS: the numbers of each: the manual gives none, and the game's settings only keep the level of each (2 by default).
+// TODO: its IMPOSSIBLE, which only the three sliders can set.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Difficulty {
+    Easy,
+    #[default]
+    Normal,
+    Hard,
+}
+
+impl Difficulty {
+    const ALL: [(Difficulty, &str, &str); 3] = [(Difficulty::Easy, "easy", "SINGLEPLAYER_EASY"), (Difficulty::Normal, "normal", "SINGLEPLAYER_NORMAL"), (Difficulty::Hard, "hard", "SINGLEPLAYER_HARD")];
+
+    /// By its name in the settings and on the command line (`--difficulty hard`).
+    pub fn by_name(s: &str) -> Option<Difficulty> {
+        Difficulty::ALL.iter().find(|d| d.1.eq_ignore_ascii_case(s)).map(|d| d.0)
+    }
+
+    pub fn name(self) -> &'static str {
+        Difficulty::ALL[self as usize].1
+    }
+
+    /// The lexicon's key of its name.
+    pub fn key(self) -> &'static str {
+        Difficulty::ALL[self as usize].2
+    }
+
+    /// The next one, or the one before; the last one's next is itself.
+    pub fn step(self, d: i32) -> Difficulty {
+        Difficulty::ALL[(self as i32 + d).clamp(0, 2) as usize].0
+    }
+
+    /// The bots' mind (`bytefield_sim::bots::mind`), both sides'.
+    pub fn mind(self) -> &'static str {
+        ["bots:rookie", "bots", "bots:veteran"][self as usize]
+    }
+
+    pub fn tickets_per_death(self) -> i32 {
+        [1, 2, 3][self as usize]
+    }
+
+    /// The share of the players each team gets, for a player of `team`.
+    pub fn team_ratio(self, team: u32) -> [f32; 2] {
+        let enemies = [0.75, 1.0, 1.5][self as usize];
+        if team == 1 { [1.0, enemies] } else { [enemies, 1.0] }
+    }
+}
+
 /// How far the player's campaign has come: its side, and how each battle fought ended, in their order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Progress {
@@ -299,6 +349,19 @@ mod tests {
         assert_eq!(r(2, 2, 0, 60), Rating::TotalVictory, "the same round for the other side");
         assert_eq!(r(2, 0, 0, 0), Rating::Draw);
         assert_eq!(Rating::of(2, 2, [0, 0], [0, 0]), Rating::MinorVictory, "no tickets at all");
+    }
+
+    #[test]
+    fn a_harder_battle_is_harder_in_every_part() {
+        let [easy, normal, hard] = [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard];
+        assert!(easy.tickets_per_death() < normal.tickets_per_death() && normal.tickets_per_death() < hard.tickets_per_death());
+        assert_eq!(normal.team_ratio(1), [1.0, 1.0]);
+        assert_eq!((hard.team_ratio(1), hard.team_ratio(2)), ([1.0, 1.5], [1.5, 1.0]), "more enemies for either side");
+        for d in [easy, normal, hard] {
+            assert!(bytefield_sim::bots::is_name(d.mind()), "{}", d.mind());
+            assert_eq!(Difficulty::by_name(d.name()), Some(d));
+        }
+        assert_eq!((easy.step(-1), easy.step(1), hard.step(1)), (easy, normal, hard));
     }
 
     #[test]

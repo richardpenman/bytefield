@@ -28,7 +28,7 @@ pub fn set_launch(args: Vec<String>, choose: bool) {
 }
 
 /// The menu's options, replaced by what it chose (`menu_argv`); `--menu` and `--no-intro` go, being the menu's own.
-const MENU_ARGS: [&str; 5] = ["--mode", "--team", "--bots", "--friendly-fire", "--menu"];
+const MENU_ARGS: [&str; 6] = ["--mode", "--team", "--bots", "--friendly-fire", "--difficulty", "--menu"];
 
 /// A round chosen in the menu as the command line that starts it alone: the game's folder, the mod, the level, the mode,
 /// the team, the bots and FRIENDLY FIRE, with the rest of the command line the menu was started with (`argv`, whose
