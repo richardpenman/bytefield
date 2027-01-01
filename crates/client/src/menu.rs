@@ -46,6 +46,8 @@ pub enum Page {
     Singleplayer,
     Campaign,
     Skirmish,
+    /// after a single player's battle, how it went (`Menu::outcome`)
+    Debriefing,
     Multiplayer,
     CreateGame,
     /// the mods (`CustomGameMenu`): one is picked and activated, and the menu is that mod's
@@ -78,6 +80,10 @@ enum Act {
     Team,
     /// forget the campaign and begin another
     NewCampaign,
+    /// the debriefing's: the same battle again, the campaign's next, or back to where it was chosen
+    Replay,
+    Next,
+    Done,
     Bots(i32),
     FriendlyFire(i32),
     Start,
@@ -155,6 +161,8 @@ pub struct Menu {
     friendly_fire: u32,
     /// the single player campaign, as the settings have it
     campaign: crate::campaign::Progress,
+    /// the battle the debriefing is of
+    pub outcome: Option<crate::campaign::Outcome>,
     page: Page,
     dirty: bool,
     /// the question over the screen: only its YES and NO answer
@@ -272,6 +280,9 @@ fn step_act(name: &str) -> Option<Act> {
         "campaign" => Act::Go(Page::Campaign),
         "skirmish" => Act::Go(Page::Skirmish),
         "new-campaign" => Act::NewCampaign,
+        "replay" => Act::Replay,
+        "next" => Act::Next,
+        "done" => Act::Done,
         "create" => Act::Go(Page::CreateGame),
         "custom" => Act::Go(Page::CustomGame),
         "mod+" => Act::PickMod(usize::MAX),
@@ -463,6 +474,7 @@ impl Menu {
             bots: settings.bots,
             friendly_fire: settings.friendly_fire,
             campaign: settings.campaign.clone(),
+            outcome: None,
             page,
             dirty: true,
             asking: None,
@@ -523,6 +535,11 @@ impl Menu {
 
     pub fn game(&self) -> &Path {
         &self.game
+    }
+
+    /// The debriefing is shown: it has its own music.
+    pub fn debriefing(&self) -> bool {
+        self.page == Page::Debriefing
     }
 
     pub fn mod_name(&self) -> &str {
@@ -637,7 +654,7 @@ fn picture(h: Option<Handle<Image>>) -> impl Bundle {
 }
 
 /// Rebuilds the screen when what it shows changed.
-fn build(mut commands: Commands, mut menu: ResMut<Menu>, settings: Res<Settings>, roots: Query<Entity, With<Root>>, cameras: Query<(), With<MenuCamera>>, mut images: ResMut<Assets<Image>>, backdrop: Res<crate::movie::Backdrop>) {
+fn build(mut commands: Commands, mut menu: ResMut<Menu>, settings: Res<Settings>, roots: Query<Entity, With<Root>>, cameras: Query<(), With<MenuCamera>>, mut images: ResMut<Assets<Image>>, backdrop: Res<crate::movie::Backdrop>, mut fonts: ResMut<crate::bmfont::BmFonts>) {
     if cameras.is_empty() {
         // (over the round's, when there is one)
         commands.spawn((Camera2d, Camera { order: 10, clear_color: ClearColorConfig::Custom(Color::BLACK), ..default() }, crate::graphics::srgb_compositing(), MenuCamera, Keep));
@@ -693,18 +710,33 @@ fn build(mut commands: Commands, mut menu: ResMut<Menu>, settings: Res<Settings>
             let page = m.page;
             let multi = matches!(page, Page::Multiplayer | Page::CreateGame | Page::Join);
             let single = matches!(page, Page::Singleplayer | Page::Campaign | Page::Skirmish);
-            button(s, 4.0, 4.0, say(&m.lexicon, "MENU_SINGLEPLAY"), Act::Go(Page::Singleplayer), &knapp, single);
-            button(s, 112.0, 4.0, multiplay, Act::Go(Page::Multiplayer), &knapp, multi);
             let opts = matches!(page, Page::Options | Page::Video | Page::Effects | Page::Controls);
-            button(s, 220.0, 4.0, options, Act::Go(Page::Options), &knapp, opts);
-            if m.in_game {
+            // (the debriefing is a screen of its own, without the bar: `LoadMenu`)
+            let bar = page != Page::Debriefing;
+            if bar {
+                button(s, 4.0, 4.0, say(&m.lexicon, "MENU_SINGLEPLAY"), Act::Go(Page::Singleplayer), &knapp, single);
+                button(s, 112.0, 4.0, multiplay, Act::Go(Page::Multiplayer), &knapp, multi);
+                button(s, 220.0, 4.0, options, Act::Go(Page::Options), &knapp, opts);
+                button(s, 436.0, 4.0, exit, Act::Ask(Ask::Exit), &knapp, false);
+            }
+            if !bar {
+                debriefing(s, m, &mut images, &mut fonts);
+                let (bx, by) = DEBRIEFING_BAR;
+                let mut acts = vec![(10.0, "DEBRIEFING_DONE", Act::Done), (200.0, "DEBRIEFING_REPLAY", Act::Replay)];
+                // (an instant battle has no next one, nor the campaign after its last)
+                if m.outcome.as_ref().is_some_and(|o| o.battle.is_some()) && !m.campaign.over() {
+                    acts.push((390.0, "DEBRIEFING_CONTINUE", Act::Next));
+                }
+                for (x, key, act) in acts {
+                    button(s, bx + x, by + 7.0, say(&m.lexicon, key), act, &knapp3, false);
+                }
+            } else if m.in_game {
                 // (`ExitMenu`: MENU_DISCONNECT)
                 button(s, 328.0, 4.0, disconnect, Act::Ask(Ask::Disconnect), &knapp, false);
             } else {
                 // after OPTIONS, as in the original's bar (`MainNavigationCustomGame`); not over a round, whose mod is the server's
                 button(s, 328.0, 4.0, custom, Act::Go(Page::CustomGame), &knapp, page == Page::CustomGame);
             }
-            button(s, 436.0, 4.0, exit, Act::Ask(Ask::Exit), &knapp, false);
             if multi {
                 // the second bar (`MultiplayerNavigation`, 108 apart)
                 button(s, 112.0, 30.0, create, Act::Go(Page::CreateGame), &knapp2, page == Page::CreateGame);
@@ -1124,6 +1156,93 @@ fn custom_game(s: &mut ChildSpawnerCommands, m: &mut Menu, images: &mut Assets<I
     });
 }
 
+/// The debriefing's panel and, under it, its buttons' (`LoadMenu`: the bar is at 162, 535).
+/// HYPOTHESIS: the panel's height on the screen, just over the bar.
+const DEBRIEFING: (f32, f32) = (162.0, 21.0);
+const DEBRIEFING_BAR: (f32, f32) = (162.0, 535.0);
+
+/// After a single player's battle (`LoadMenu`'s with `Debriefing/SP_debriefing_512x512`): how it ended, each side's tickets, the level's text
+/// about it, how the campaign stands, the three best and the player's own numbers. Where things are is the menu's file, in the
+/// fields of the panel's picture.
+// TODO: the numbers of the original's that are not counted here (headshots, and what was destroyed by kind), and the last screen of a
+// campaign (`Debriefing/*_Win_Camp`, `*_Lose_Camp`).
+fn debriefing(s: &mut ChildSpawnerCommands, m: &mut Menu, images: &mut Assets<Image>, fonts: &mut crate::bmfont::BmFonts) {
+    let Some(o) = m.outcome.clone() else { return };
+    let (x, y) = DEBRIEFING;
+    let side = |t: u32| if t == 1 { "axis" } else { "allied" };
+    let t = |m: &Menu, k: &str| text(&m.lexicon, k).trim().trim_end_matches(':').to_string();
+    let back = load_picture_path(&m.vfs, &o.level, &crate::briefing::level_menu_arg(&m.vfs, &o.level, "game.setLoadPicture").unwrap_or_default());
+    let back = match back {
+        Some(p) => m.textures.texture(&m.vfs, &p, images),
+        None => m.picture("Load/Pacific", images),
+    };
+    let about = o.rating.text().and_then(|r| crate::briefing::level_menu_arg(&m.vfs, &o.level, &format!("game.set{}Debriefing{r}", if o.team == 1 { "Axis" } else { "Allied" })));
+    // (a key without a text says nothing)
+    let mut about = about.map(|k| (t(m, &k), k)).filter(|(text, k)| !text.eq_ignore_ascii_case(k)).map_or(String::new(), |(text, _)| text);
+    let over = o.battle.is_some() && m.campaign.over();
+    if over {
+        // HYPOTHESIS: won with more than half of the campaign's score
+        let key = format!("DEBRIEFING_{}_{}", side(o.team).to_uppercase(), if m.campaign.standing() > 0.5 { "VICTORY" } else { "DEFEAT" });
+        about = format!("{about}\n\n{}", t(m, &key));
+    }
+    let lines = fonts.get(&m.vfs, "Trebuchet MS8", images).map_or_else(Vec::new, |f| crate::bmfont::wrap(&f, about.trim(), 484.0, 1.0));
+    let line = |font: &'static str, text: String, color: Color, lx: f32, ly: f32, width: f32, justify: Justify| {
+        let mut b = crate::bmfont::BmText::new(font, color, 1.0, width, justify, false);
+        b.text = text;
+        (rect(x + lx, y + ly, width, 20.0), b)
+    };
+    let at = |lx: f32, ly: f32, w: f32, h: f32| rect(x + lx, y + ly, w, h);
+    s.spawn((rect(0.0, 0.0, W, H), BackgroundColor(Color::BLACK), picture(back)));
+    s.spawn((at(0.0, 0.0, 512.0, 512.0), picture(m.picture("Debriefing/SP_debriefing_512x512", images))));
+    s.spawn((rect(DEBRIEFING_BAR.0, DEBRIEFING_BAR.1, 512.0, 64.0), picture(m.picture("Debriefing/SP_debriefing_SMALL_512x64", images))));
+    s.spawn(line("Trebuchet MS18", t(m, o.rating.key()), Color::BLACK, 5.0, 0.0, 502.0, Justify::Center));
+    for (k, tx) in [(0, 150.0), (1, 250.0)] {
+        let flag = o.flags[k].as_ref().and_then(|f| m.textures.texture(&m.vfs, f, images));
+        s.spawn((at(tx + 22.0, 33.0, 16.0, 16.0), picture(flag)));
+        s.spawn(line("Trebuchet MS11 - Latin", o.tickets[k].max(0).to_string(), Color::BLACK, tx + 42.0, 31.0, 60.0, Justify::Left));
+    }
+    for (i, l) in lines.into_iter().take(9).enumerate() {
+        s.spawn(line("Trebuchet MS8", l, Color::WHITE, 14.0, 56.0 + 13.0 * i as f32, 484.0, Justify::Left));
+    }
+    if o.battle.is_some() {
+        s.spawn(line("standard6", t(m, if over { "DEBRIEFING_CAMPAIGN_STATUS_FINAL" } else { "DEBRIEFING_CAMPAIGN_STATUS" }), Color::BLACK, 10.0, 181.0, 300.0, Justify::Left));
+        s.spawn((at(405.0, 179.0, 128.0, 16.0), picture(m.picture("Debriefing/statusbar", images))));
+        // (the bar is 93 px of its pictures, with an edge of one)
+        let full = m.picture("Debriefing/statusbar_full", images);
+        s.spawn(Node { overflow: Overflow::clip(), ..at(405.0, 179.0, 1.0 + 91.0 * m.campaign.standing(), 15.0) }).with_children(|b| {
+            b.spawn((rect(0.0, 0.0, 128.0, 16.0), picture(full)));
+        });
+    }
+    // the headings' strips, as the briefing's
+    for (sy, key) in [(198.0, "DEBRIEFING_HEADING"), (292.0, "DEBRIEFING_STATISTICS")] {
+        s.spawn((at(4.0, sy, 502.0, 17.0), BackgroundColor(Color::BLACK)));
+        s.spawn((at(5.0, sy + 1.0, 501.0, 15.0), BackgroundColor(Color::srgb(0.5195, 0.4902, 0.3))));
+        s.spawn(line("standard6", t(m, key), Color::BLACK, 10.0, sy + 3.0, 200.0, Justify::Left));
+    }
+    const COLUMNS: [(f32, &str); 3] = [(218.0, "score"), (266.0, "kills"), (318.0, "death")];
+    for (cx, icon) in COLUMNS {
+        s.spawn((at(cx + 4.0, 199.0, 16.0, 16.0), picture(m.picture(&format!("Menu/serverinfo/menu_icon_{icon}_16x16"), images))));
+    }
+    const MEDALS: [&str; 3] = ["gold", "silver", "bronze"];
+    for (i, b) in o.best.iter().enumerate() {
+        let ly = 221.0 + 22.0 * i as f32;
+        s.spawn((at(10.0, ly, 8.0, 8.0), picture(m.picture(&format!("Debriefing/medals/{}_{}_8x8", side(b.team), MEDALS[i]), images))));
+        s.spawn(line("standard6", b.name.clone(), Color::WHITE, 26.0, ly, 190.0, Justify::Left));
+        for ((cx, _), n) in COLUMNS.iter().zip([b.score.to_string(), b.kills.to_string(), b.deaths.to_string()]) {
+            s.spawn(line("standard6", n, Color::WHITE, cx - 18.0, ly, 60.0, Justify::Center));
+        }
+    }
+    for (i, (key, value)) in o.numbers.iter().enumerate() {
+        let ly = 312.0 + 15.0 * i as f32;
+        s.spawn(line("standard6", t(m, key), Color::WHITE, 10.0, ly, 200.0, Justify::Left));
+        s.spawn(line("standard6", value.clone(), Color::WHITE, 200.0, ly, 96.0, Justify::Center));
+    }
+    // (the player's own medal, large, to the right of its numbers; ours: none for nothing, which can be third in a short battle)
+    if let Some(medal) = MEDALS.get(o.place).filter(|_| o.best.get(o.place).is_some_and(|b| b.score > 0)) {
+        s.spawn((at(420.0, 330.0, 32.0, 32.0), picture(m.picture(&format!("Debriefing/medals/{}_XL_{medal}_32x32", side(o.team)), images))));
+    }
+}
+
 /// `CreateGameMenu` (in its frame at 10,100): the settings (left), the level's picture and the
 /// levels (middle), the game types (right). The settings are ours: the original's are a server's.
 fn create_game(s: &mut ChildSpawnerCommands, m: &mut Menu, images: &mut Assets<Image>) {
@@ -1297,7 +1416,7 @@ fn buttons(
         return;
     }
     let m = &mut *menu;
-    sounds.play_flat(&m.vfs, MENU_SOUNDS, if matches!(act, Act::Start | Act::Join) { MENU_START_GAME } else { MENU_OK });
+    sounds.play_flat(&m.vfs, MENU_SOUNDS, if matches!(act, Act::Start | Act::Join | Act::Replay | Act::Next) { MENU_START_GAME } else { MENU_OK });
     match act {
         Act::Go(p) | Act::Tab(p) => {
             if p == Page::CustomGame && m.page != p {
@@ -1358,6 +1477,19 @@ fn buttons(
         }
         Act::Bots(d) => m.bots = (m.bots as i32 + d).clamp(0, MAX_BOTS as i32) as u32,
         Act::FriendlyFire(d) => m.friendly_fire = (m.friendly_fire as i32 + d).clamp(0, 100) as u32,
+        Act::Replay | Act::Next | Act::Done => {
+            if let Some(o) = m.outcome.take() {
+                m.page = if o.battle.is_some() { Page::Campaign } else { Page::Skirmish };
+                m.opened();
+                let fought = m.levels.iter().position(|l| l.name.eq_ignore_ascii_case(&o.level));
+                if let (Act::Replay, Some(l)) | (Act::Done, Some(l)) = (act, fought.filter(|_| act == Act::Replay || o.battle.is_none())) {
+                    m.level = l;
+                }
+                if act != Act::Done {
+                    m.loading = Some(load_frames());
+                }
+            }
+        }
         Act::Start => {
             if m.listed().contains(&m.level) {
                 m.loading = Some(load_frames());

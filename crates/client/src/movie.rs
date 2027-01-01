@@ -180,6 +180,9 @@ impl Movies {
 pub struct MenuMusic {
     /// the mod's `setMenuMusicFilename`, found
     pub file: Option<PathBuf>,
+    /// the mod's `setDebriefingMusicFilename`, and whether it is the one to play
+    debriefing: Option<PathBuf>,
+    after: bool,
     /// whose it is (another mod activated in the menu brings its own)
     mod_name: String,
     /// it does not open, or broke off
@@ -189,14 +192,16 @@ pub struct MenuMusic {
 
 impl MenuMusic {
     pub fn for_mod(game: &Path, mod_name: &str) -> MenuMusic {
-        let file = bytefield_vfs::fs::read(game.join("Mods").join(mod_name).join("init.con")).ok().and_then(|t| {
-            let t = String::from_utf8_lossy(&t);
-            t.lines().find_map(|l| {
+        let init = bytefield_vfs::fs::read(game.join("Mods").join(mod_name).join("init.con")).ok();
+        let init = init.as_ref().map_or_else(Default::default, |t| String::from_utf8_lossy(t));
+        let file = |command: &str| {
+            let named = init.lines().find_map(|l| {
                 let mut w = l.split_whitespace();
-                w.next()?.eq_ignore_ascii_case("Game.setMenuMusicFilename").then(|| w.next().map(|f| f.trim_matches('"').to_string()))?
-            })
-        });
-        MenuMusic { file: file.and_then(|f| music_file(game, mod_name, &f)), mod_name: mod_name.to_string(), ..default() }
+                w.next()?.eq_ignore_ascii_case(command).then(|| w.next().map(|f| f.trim_matches('"').to_string()))?
+            });
+            named.and_then(|f| music_file(game, mod_name, &f))
+        };
+        MenuMusic { file: file("Game.setMenuMusicFilename"), debriefing: file("Game.setDebriefingMusicFilename"), mod_name: mod_name.to_string(), ..default() }
     }
 }
 
@@ -426,13 +431,21 @@ fn music(mut m: ResMut<MenuMusic>, menu: Option<Res<crate::menu::Menu>>, movies:
         }
         *m = MenuMusic::for_mod(menu.game(), menu.mod_name());
     }
+    // (the debriefing's own, where the mod has one)
+    let after = m.debriefing.is_some() && menu.as_ref().is_some_and(|m| m.debriefing());
+    if after != m.after {
+        if let Some(v) = m.voice.take() {
+            snd.mixer.lock().unwrap().stop(v, true);
+        }
+        (m.after, m.broken) = (after, false);
+    }
     let wanted = menu.is_some_and(|m| !m.in_game && !m.is_loading()) && movies.is_none();
     let playing = m.voice.is_some_and(|v| snd.mixer.lock().unwrap().playing(v));
     // (a loop that is over broke off: not again)
     m.broken |= m.voice.is_some() && !playing;
     if wanted && !playing {
         if !m.broken
-            && let Some(f) = m.file.clone()
+            && let Some(f) = if m.after { m.debriefing.clone() } else { m.file.clone() }
         {
             m.voice = start(&f, &snd);
             m.broken = m.voice.is_none();

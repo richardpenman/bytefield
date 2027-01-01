@@ -47,7 +47,7 @@ fn strength(since: f64) -> f32 {
 }
 
 /// Whether what `by` did to `victim` is a hit of the player's, whose soldier and vehicle are `mine`.
-fn hits(by: Option<usize>, victim: usize, amount: f32, mine: [Option<usize>; 2]) -> bool {
+pub fn hits(by: Option<usize>, victim: usize, amount: f32, mine: [Option<usize>; 2]) -> bool {
     amount > 0.0 && by.is_some() && mine.contains(&by) && !mine.contains(&Some(victim))
 }
 

@@ -364,7 +364,7 @@ pub fn banner(g: &Game, lex: &Lexicon) -> String {
 }
 
 /// A player as the feed names it: the person, a bot by its name (or by number and side).
-fn who(g: &Game, lex: &Lexicon, k: usize) -> String {
+pub fn who(g: &Game, lex: &Lexicon, k: usize) -> String {
     if k == g.player {
         return tr(lex, "YOU");
     }

@@ -3,7 +3,8 @@
 //!
 //! The order of the campaign's battles and its rules are the manual's ("Missions (in order of play)", "Campaign Scoring"): the same
 //! sixteen for both sides, one after another; a battle lost does not stop it, and the last one can be played again for a better result.
-//! What a battle was worth is the manual's table: the share of its tickets that the winner has left.
+//! What a battle was worth is the manual's table: the share of its tickets that the winner has left. After it comes the debriefing
+//! ([`Outcome`], the menu's `Page::Debriefing`): go on, fight it again or leave it there.
 // TODO: "losing too many battles will bring an end to the war early": how many is not known, so here it goes on to the last.
 
 use bevy::prelude::*;
@@ -58,6 +59,18 @@ impl Rating {
         }
     }
 
+    /// Which of the level's four texts about its end is this one's (`game.set<side>Debriefing<this>`); a draw has none.
+    /// HYPOTHESIS: a total victory or defeat has the major one's (the levels have no other).
+    pub fn text(self) -> Option<&'static str> {
+        match self {
+            Rating::TotalVictory | Rating::MajorVictory => Some("MajorVictory"),
+            Rating::MinorVictory => Some("MinorVictory"),
+            Rating::Draw => None,
+            Rating::MinorDefeat => Some("MinorDefeat"),
+            Rating::MajorDefeat | Rating::TotalDefeat => Some("MajorDefeat"),
+        }
+    }
+
     fn entry(self) -> &'static (Rating, char, &'static str) {
         Rating::ALL.iter().find(|e| e.0 == self).expect("all are there")
     }
@@ -102,6 +115,18 @@ impl Progress {
         (self.results.len() + 1).min(BATTLES.len())
     }
 
+    /// Every battle was fought.
+    pub fn over(&self) -> bool {
+        self.results.len() == BATTLES.len()
+    }
+
+    /// How well it goes, for the status bar: 0, every battle lost totally, to 1, every one won totally.
+    // HYPOTHESIS: the manual says only that the battles make up the campaign's overall score; here it is their mean.
+    pub fn standing(&self) -> f32 {
+        let worth = |r: &Rating| Rating::ALL.iter().position(|e| e.0 == *r).map_or(0.0, |i| 1.0 - i as f32 / 6.0);
+        self.results.iter().map(worth).sum::<f32>() / self.results.len().max(1) as f32
+    }
+
     /// Battle `k` was fought for `team`: its result, in place of an earlier one's.
     pub fn fought(&mut self, team: u32, k: usize, r: Rating) {
         self.team = team;
@@ -123,6 +148,69 @@ pub fn mode(team: u32) -> &'static str {
     if team == 1 { "singleplayeraxis" } else { "singleplayerallied" }
 }
 
+/// What the debriefing says of a battle that is over.
+#[derive(Clone, Debug)]
+pub struct Outcome {
+    pub battle: Option<usize>,
+    pub team: u32,
+    pub level: String,
+    pub rating: Rating,
+    /// each side's tickets left, and its flag's picture
+    pub tickets: [i32; 2],
+    pub flags: [Option<String>; 2],
+    /// the three best of both sides
+    pub best: Vec<Best>,
+    /// the player's place among all, from 0
+    pub place: usize,
+    /// the player's own numbers: a text's key and its value
+    pub numbers: Vec<(&'static str, String)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Best {
+    pub name: String,
+    pub team: u32,
+    pub score: i32,
+    pub kills: u32,
+    pub deaths: u32,
+}
+
+impl Outcome {
+    fn of(g: &Game, playing: &Playing, rating: Rating, tickets: [i32; 2]) -> Outcome {
+        let sim = &g.session.sim;
+        let lex = crate::lang::load(&sim.world.vfs);
+        let mut order: Vec<usize> = (0..sim.players.len()).collect();
+        order.sort_by_key(|&k| (-sim.players[k].score, sim.players[k].deaths, k));
+        let me = &sim.players[g.player];
+        let best = order.iter().take(3).map(|&k| (k, &sim.players[k])).map(|(k, p)| Best { name: crate::hud::who(g, &lex, k), team: p.team, score: p.score, kills: p.kills, deaths: p.deaths }).collect();
+        let numbers = vec![
+            ("COL_HEADING_SCORE", me.score.to_string()),
+            ("COL_HEADING_KILLS", me.kills.to_string()),
+            ("COL_HEADING_DEATHS", me.deaths.to_string()),
+            ("DEBRIEFING_CONTROLPOINTS_TAKEN", me.captures.to_string()),
+            ("DEBRIEFING_BULLETS_FIRED", playing.fired.to_string()),
+            ("DEBRIEFING_BULLETS_HIT", playing.hit.to_string()),
+            ("DEBRIEFING_HIT_RATIO", hit_ratio(playing.hit, playing.fired)),
+        ];
+        Outcome {
+            battle: playing.battle,
+            team: playing.team,
+            level: sim.world.level.name.clone(),
+            rating,
+            tickets,
+            flags: [0, 1].map(|t| crate::briefing::flag_picture(g, t)),
+            best,
+            place: order.iter().position(|&k| k == g.player).unwrap_or(usize::MAX),
+            numbers,
+        }
+    }
+}
+
+/// (an explosion can hit several: no more than all)
+fn hit_ratio(hit: u32, fired: u32) -> String {
+    format!("{:.0}%", (hit as f32 / fired.max(1) as f32).min(1.0) * 100.0)
+}
+
 /// The round being played is a single player's: for the briefing, its result and the way back to the menu. The menu sets it as the
 /// round is chosen.
 #[derive(Resource)]
@@ -132,12 +220,17 @@ pub struct Playing {
     pub team: u32,
     /// the tickets it began with
     began: Option<[i32; 2]>,
-    over: bool,
+    /// its end, once it came
+    outcome: Option<Outcome>,
+    /// the player's shots and hits, and how much of the logs was read
+    fired: u32,
+    hit: u32,
+    seen: [usize; 2],
 }
 
 impl Playing {
     pub fn new(battle: Option<usize>, team: u32) -> Playing {
-        Playing { battle, team, began: None, over: false }
+        Playing { battle, team, began: None, outcome: None, fired: 0, hit: 0, seen: [0; 2] }
     }
 }
 
@@ -149,16 +242,20 @@ impl Plugin for CampaignPlugin {
     }
 }
 
-/// A battle has one round: as it ends its result is kept, and after the end's wait the menu comes back.
+/// A battle has one round: as it ends its result is kept, and after the end's wait the menu comes back with the debriefing.
 fn follow(mut commands: Commands, mut playing: ResMut<Playing>, g: Res<Game>, mut settings: ResMut<Settings>, round: Option<Res<Round>>) {
+    if g.is_added() {
+        // (chosen in the menu over another round: what was read until now was that one's)
+        *playing = Playing::new(playing.battle, playing.team);
+    }
     let sim = &g.session.sim;
     let Some(c) = sim.modes.conquest.as_ref() else { return };
     let began = *playing.began.get_or_insert(c.tickets);
     if sim.round.round_end.is_some() {
-        if !playing.over {
-            playing.over = true;
+        if playing.outcome.is_none() {
             let r = Rating::of(playing.team, c.winner.unwrap_or(0), c.tickets, began);
             info!("single player: {r:?}, tickets {:?} of {began:?}", c.tickets);
+            playing.outcome = Some(Outcome::of(&g, &playing, r, c.tickets));
             if let Some(k) = playing.battle {
                 settings.campaign.fought(playing.team, k, r);
                 settings.save();
@@ -166,13 +263,18 @@ fn follow(mut commands: Commands, mut playing: ResMut<Playing>, g: Res<Game>, mu
         }
         return;
     }
-    if !playing.over {
+    let Some(outcome) = playing.outcome.clone() else {
+        let body = sim.players[g.player].soldier;
+        let mine = [body, body.and_then(|i| sim.vehicles[i].entry.inside)];
+        let p = &mut *playing;
+        p.fired += bytefield_sim::log_since(&sim.journal.fired, sim.journal.log_base.fired, &mut p.seen[0]).iter().filter(|f| mine.contains(&Some(f.1))).count() as u32;
+        p.hit += bytefield_sim::log_since(&sim.journal.damage_log, sim.journal.log_base.damage, &mut p.seen[1]).iter().filter(|e| crate::hit_mark::hits(e.by, e.vehicle, e.amount, mine)).count() as u32;
         return;
-    }
+    };
     let Some(r) = round else { return };
-    let page = if playing.battle.is_some() { Page::Campaign } else { Page::Skirmish };
-    match Menu::new(r.game.clone(), &r.mod_name, page, None, &settings) {
-        Ok(m) => {
+    match Menu::new(r.game.clone(), &r.mod_name, Page::Debriefing, None, &settings) {
+        Ok(mut m) => {
+            m.outcome = Some(outcome);
             commands.insert_resource(m);
             commands.insert_resource(Teardown);
             commands.remove_resource::<Playing>();
@@ -214,6 +316,23 @@ mod tests {
             p.fought(2, k, Rating::Draw);
         }
         assert_eq!((p.results.len(), p.open()), (16, 16));
+    }
+
+    #[test]
+    fn the_standing_is_the_battles_mean() {
+        let of = |results: &[Rating]| Progress { team: 1, results: results.to_vec() }.standing();
+        assert_eq!(of(&[Rating::TotalVictory]), 1.0);
+        assert_eq!(of(&[Rating::TotalVictory, Rating::TotalDefeat]), 0.5);
+        assert_eq!(of(&[Rating::Draw]), 0.5);
+        assert_eq!(of(&[]), 0.0);
+        assert!(!Progress::default().over() && Progress { team: 1, results: vec![Rating::Draw; 16] }.over());
+    }
+
+    #[test]
+    fn the_hit_ratio_is_a_share() {
+        assert_eq!(hit_ratio(1, 4), "25%");
+        assert_eq!(hit_ratio(0, 0), "0%");
+        assert_eq!(hit_ratio(5, 2), "100%", "a grenade among several");
     }
 
     #[test]

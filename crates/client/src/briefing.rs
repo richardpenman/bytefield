@@ -176,11 +176,16 @@ fn image(h: Option<Handle<Image>>) -> ImageNode {
 
 /// A flag of a team: its soldier's `setTicketIcon` (`flag_ticket_ger`, as the HUD's tickets), or else its `setTeamFlagIcon`.
 fn flag(g: &Game, cache: &mut Cache, images: &mut Assets<Image>, team: usize) -> Option<Handle<Image>> {
+    cache.texture(&g.session.sim.world.vfs, &flag_picture(g, team)?, images)
+}
+
+/// Where that picture is in the archives, without its extension.
+pub fn flag_picture(g: &Game, team: usize) -> Option<String> {
     let sim = &g.session.sim;
     let skin = sim.modes.conquest.as_ref()?.teams.skins.get(team)?.clone()?;
     let icon = crate::respawn::last_arg(g, &skin, "setTicketIcon").or_else(|| crate::respawn::last_arg(g, &skin, "setTeamFlagIcon"))?;
     let stem = icon.rsplit_once('.').map_or(icon.as_str(), |s| s.0);
-    cache.texture(&sim.world.vfs, &format!("menu/Texture/{stem}"), images)
+    Some(format!("menu/Texture/{stem}"))
 }
 
 fn setup(mut commands: Commands, windows: Query<&Window>, mut scale: Local<f32>, g: Res<Game>, mut cache: ResMut<Cache>, mut images: ResMut<Assets<Image>>, briefing: Res<Briefing>, old: Query<Entity, With<Screen>>, mut fonts: ResMut<crate::bmfont::BmFonts>, mut made: Local<bool>, playing: Option<Res<crate::campaign::Playing>>) {
