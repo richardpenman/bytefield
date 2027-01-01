@@ -228,7 +228,7 @@ fn setup(mut commands: Commands, g: Res<Game>, mut cache: ResMut<Cache>, mut ima
 /// What a spawn group is called: the flag that gives it (`setSpawnGroup`), or its team's base.
 fn group_name(g: &Game, lex: &Lexicon, id: i64) -> String {
     let c = g.session.sim.modes.conquest.as_ref();
-    c.and_then(|c| c.points.iter().find(|p| p.template.spawn_group == id || p.template.second_spawn_group == id)).map_or_else(|| tr(lex, "BASE"), |p| p.template.name.clone())
+    c.and_then(|c| c.points.iter().find(|p| p.template.spawn_group == id || p.template.second_spawn_group == id)).map_or_else(|| tr(lex, "BASE"), |p| tr(lex, &p.template.name))
 }
 
 /// Where a spawn group is: the middle of its points.

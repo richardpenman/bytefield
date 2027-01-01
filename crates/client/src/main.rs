@@ -45,6 +45,7 @@ mod lang;
 mod level;
 mod lights;
 mod menu;
+mod messages;
 mod minimap;
 mod model;
 mod movie;
@@ -687,6 +688,7 @@ fn main() {
     }
     app.add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }).set(TaskPoolPlugin { task_pool_options: pools }).set(userlog::plugin()).set(bevy::render::RenderPlugin { synchronous_pipeline_compilation: scripted, ..default() }))
         .add_plugins((tickets::TicketsPlugin, bmfont::BmFontPlugin, hit_mark::HitMarkPlugin))
+        .add_plugins(messages::MessagesPlugin)
         .add_plugins((play::PlayPlugin, sound::SoundPlugin, hud::HudPlugin, minimap::MinimapPlugin, respawn::RespawnPlugin, briefing::BriefingPlugin, menu::MenuPlugin, gauges::GaugesPlugin, submarine::SubmarinePlugin, artview::ArtViewPlugin, hit_flash::HitFlashPlugin, debug::DebugPlugin, navview::NavViewPlugin, movie::MoviePlugin, flags::FlagsPlugin));
     // (the shaders before their materials: these load them as they are added)
     // (imported by the others, loaded for good)

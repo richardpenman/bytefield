@@ -300,7 +300,7 @@ fn kit<'a>(g: &'a Game) -> Option<&'a Template> {
     sim.world.db.object_template(name)
 }
 
-fn arg(t: &Template, key: &str) -> Option<String> {
+pub(crate) fn arg(t: &Template, key: &str) -> Option<String> {
     t.get(key).and_then(|a| a.first()).map(|s| s.trim_matches('"').to_string())
 }
 

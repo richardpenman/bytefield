@@ -5,6 +5,7 @@ use bevy::prelude::*;
 use bevy::text::FontSize;
 
 use crate::lang::{fill, heading, tr};
+use crate::messages::{Kind, Messages};
 use crate::play::Game;
 use bytefield_formats::lexicon::Lexicon;
 
@@ -37,10 +38,6 @@ struct CrossArm(u8);
 #[derive(Component)]
 struct Banner;
 
-/// The kills of the last seconds, top right.
-#[derive(Component)]
-struct Kills;
-
 /// The mode's state under the score, top right: each flag of CTF, the objectives.
 #[derive(Component)]
 struct Mode;
@@ -56,11 +53,10 @@ struct Board(u32);
 #[derive(Component)]
 struct BoardRoot;
 
-/// The radio's lines: when (game time) and what.
+/// How much of what was said has gone to the messages.
 #[derive(Default)]
 struct RadioLines {
     seen: usize,
-    lines: Vec<(f64, String)>,
     /// Our server's chat lines shown.
     net_chat: usize,
     /// how far the server's silence has been told: 0 not, 1 «connection problems», 2 «disconnected»
@@ -71,9 +67,6 @@ struct RadioLines {
     art: bool,
 }
 
-/// `Game.setRadioFlashTime 7` (`Menu.con`): how long a message stays, and how many at once.
-const RADIO_TIME: f64 = 7.0;
-const RADIO_LINES: usize = 6;
 /// Seconds of the server's silence before the HUD says «connection problems», and «disconnected»
 const SILENT_WARN: f32 = 3.0;
 const SILENT_GONE: f32 = 10.0;
@@ -81,7 +74,7 @@ const SILENT_GONE: f32 = 10.0;
 /// those within 70 m; its `SoldierVoice` ramp is silent past 55 m)
 const LOCAL_RANGE: f32 = 70.0;
 
-/// The kills to show: when (game time) and what.
+/// How much of the logs has gone to the messages.
 #[derive(Default)]
 struct Feed {
     seen: usize,
@@ -90,12 +83,7 @@ struct Feed {
     /// the flags' and the objectives' logs seen
     seen_ctf: usize,
     seen_obj: usize,
-    lines: Vec<(f64, String)>,
 }
-
-/// How long a kill stays on the screen (s), and how many at once.
-const FEED_TIME: f64 = 6.0;
-const FEED_LINES: usize = 5;
 
 pub struct HudPlugin;
 
@@ -175,13 +163,6 @@ fn setup(mut commands: Commands, mono: Res<Mono>) {
         });
     commands.spawn((
         Text::new(""),
-        TextFont { font_size: FontSize::Px(16.0), ..default() },
-        TextColor(Color::srgb(1.0, 0.92, 0.75)),
-        Node { position_type: PositionType::Absolute, left: Val::Px(12.0), top: Val::Px(130.0), ..default() },
-        Kills,
-    ));
-    commands.spawn((
-        Text::new(""),
         TextFont { font_size: FontSize::Px(15.0), ..default() },
         TextColor(Color::WHITE),
         TextLayout::justify(Justify::Right),
@@ -202,7 +183,7 @@ fn setup(mut commands: Commands, mono: Res<Mono>) {
         Text::new(""),
         TextFont { font_size: FontSize::Px(16.0), ..default() },
         TextColor(Color::WHITE),
-        Node { position_type: PositionType::Absolute, left: Val::Px(12.0), top: Val::Percent(35.0), ..default() },
+        Node { position_type: PositionType::Absolute, left: Val::Px(12.0), top: Val::Px(262.0 * crate::gauges::K), ..default() },
         Radio,
     ));
     commands
@@ -251,13 +232,13 @@ pub fn board(g: &Game, lex: &Lexicon, team: u32) -> String {
     out
 }
 
-/// The radio's texts: the open menu (its heading, then each key and entry) and the messages heard
-/// (the team's, and those said out loud near the player).
-fn radio(g: &Game, lex: &Lexicon, r: &mut RadioLines) -> String {
+/// The radio's open menu (its heading, then each key and entry) and the chat box; what was heard (the team's messages, and those
+/// said out loud near the player) goes to the messages.
+fn radio(g: &Game, lex: &Lexicon, r: &mut RadioLines, out: &mut Messages) -> String {
     use bytefield_sim::radio::{Entry, entry};
     let sim = &g.session.sim;
     let text = |k: &str| tr(lex, k);
-    let point = |i: usize| sim.modes.conquest.as_ref().and_then(|c| c.points.get(i)).map(|p| p.template.name.clone());
+    let point = |i: usize| sim.modes.conquest.as_ref().and_then(|c| c.points.get(i)).map(|p| tr(lex, &p.template.name));
     // (cursors count from the round's start: the sim cuts its logs, `trim_logs`; past the end, another round)
     if sim.journal.log_base.radio + sim.journal.radio_log.len() < r.seen {
         r.marks.clear();
@@ -268,7 +249,7 @@ fn radio(g: &Game, lex: &Lexicon, r: &mut RadioLines) -> String {
     let mine = me.and_then(|p| p.soldier);
     for (k, _) in sim.scout_cameras().filter(|(_, p)| p.scout.is_some_and(|m| Some(m.player) == mine)) {
         if r.marks.insert(k) {
-            r.lines.push((sim.clock.time, text("PLAYER_CALLED_FOR_ARTILLERY")));
+            out.say(Kind::Talk, sim.players[g.player].team, text("PLAYER_CALLED_FOR_ARTILLERY"));
         }
     }
     // sitting down at an artillery gun: each of the team's marks, «<scout> called for artillery (timeleft: <s>)»
@@ -282,7 +263,7 @@ fn radio(g: &Game, lex: &Lexicon, r: &mut RadioLines) -> String {
             let Some(m) = p.scout.as_ref() else { continue };
             let Some(scout) = sim.players.iter().position(|q| q.soldier == Some(m.player)) else { continue };
             let left = (p.ttl - p.age as f32).max(0.0).ceil() as i32;
-            r.lines.push((sim.clock.time, format!("{} {}: {left})", who(g, lex, scout), text("CALLED_FOR_ARTILLERY"))));
+            out.say(Kind::Talk, sim.players[scout].team, format!("{} {}: {left})", who(g, lex, scout), text("CALLED_FOR_ARTILLERY")));
         }
     }
     r.art = art;
@@ -299,13 +280,18 @@ fn radio(g: &Game, lex: &Lexicon, r: &mut RadioLines) -> String {
         if let Some(n) = e.point.and_then(point) {
             line += &format!(" {n}");
         }
-        r.lines.push((sim.clock.time, line));
+        if !e.msg.local {
+            // (the radio's: where it was said from, and a mark the lexicon's text has not: `[D5] name: Enemy armor spotted!`. Seen with
+            // the requests, the sightings, `Roger that` and `Negative`; with the others it is a HYPOTHESIS)
+            line = format!("[{}] {line}!", crate::minimap::square(crate::minimap::area(g), e.at[0], e.at[2]));
+        }
+        out.say(Kind::Talk, e.team, line);
     }
     if let Some(n) = g.net.as_ref() {
         // (counted from the round's start: the mirror keeps the newest, `chat_base` before them)
         for l in n.mirror.chat.get(r.net_chat.saturating_sub(n.mirror.chat_base)..).into_iter().flatten() {
             info!("chat: {l}");
-            r.lines.push((sim.clock.time, l.clone()));
+            out.say(Kind::Talk, 0, l.clone());
         }
         r.net_chat = n.mirror.chat_base + n.mirror.chat.len();
         // the server silent: said once at each step, and again if it comes back and goes (ours, level 3; 10 s is when our
@@ -317,16 +303,11 @@ fn radio(g: &Game, lex: &Lexicon, r: &mut RadioLines) -> String {
             let key = if now == 2 { "GAME_MESSAGE_DISCONNECTED" } else { "GAME_MESSAGE_CONNECTION_PROBLEM" };
             let line = tr(lex, key);
             info!("net: the server silent for {s:.1} s: {line}");
-            r.lines.push((sim.clock.time, line));
+            out.say(Kind::News, 0, line);
         }
         r.net_silence = now;
     }
-    r.lines.retain(|l| sim.clock.time - l.0 < RADIO_TIME);
-    let n = r.lines.len();
-    if n > RADIO_LINES {
-        r.lines.drain(..n - RADIO_LINES);
-    }
-    let mut out: Vec<String> = r.lines.iter().map(|l| l.1.clone()).collect();
+    let mut out: Vec<String> = Vec::new();
     // (the chat box: the original's `SayAll>`, `SayTeam>`)
     if let Some((to_all, t)) = g.chat_box.as_ref() {
         let say = if g.console { ">".to_string() } else if g.note_to.is_some() { text("TICKET_NOTE") } else { text(if *to_all { "INGAME_CHAT_SAY_ALL" } else { "INGAME_CHAT_SAY_TEAM" }) };
@@ -400,41 +381,46 @@ fn player_of(g: &Game, v: usize) -> Option<usize> {
     sim.players.iter().position(|p| p.soldier.is_some_and(|s| s == v || sim.vehicles.get(s).is_some_and(|x| x.entry.inside == Some(v))))
 }
 
-/// New deaths into the feed: who killed whom and with what (`Armor.killed_by`, the attacker's
-/// vehicle; its soldier's weapon, or the vehicle).
-fn feed(g: &Game, lex: &Lexicon, f: &mut Feed) {
+/// What killed, as the original names it: the template's name in the lexicon (`Sg44` is `StG 44`), or the template as it is where the
+/// lexicon has none (`No4Sniper`).
+fn arm(lex: &Lexicon, template: &str) -> String {
+    tr(lex, template)
+}
+
+/// New deaths into the messages, `killer [weapon] victim` in the killer's colour: who and with what (`Armor.killed_by`, the attacker's
+/// vehicle; its soldier's weapon, or the vehicle). A death that is nobody's, or one's own: `name is no more`, grey; one by its own side:
+/// `killer killed a teammate` before it.
+fn feed(g: &Game, lex: &Lexicon, f: &mut Feed, out: &mut Messages) {
     let sim = &g.session.sim;
     for (_, k, e) in bytefield_sim::log_since(&sim.journal.player_log, sim.journal.log_base.player, &mut f.seen) {
         let bytefield_sim::players::PlayerEvent::Died(sol) = e else { continue };
         let by = sim.vehicles.get(*sol).and_then(|v| v.armor.as_ref()).and_then(|a| a.killed_by);
-        let line = match by.and_then(|b| Some((b, player_of(g, b)?))) {
-            Some((_, a)) if a == *k && a == g.player => tr(lex, "YOU_DIED"),
-            Some((_, a)) if a == *k => fill(&tr(lex, "SUICIDE"), &[&who(g, lex, *k)]),
-            Some((b, a)) => {
+        let (team, line) = match by.and_then(|b| Some((b, player_of(g, b)?))).filter(|(_, a)| a != k) {
+            Some((b, a)) if sim.players[a].team != sim.players[*k].team => {
                 let v = &sim.vehicles[b];
-                let with = v.soldier().and_then(|m| m.weapon.as_ref()).map_or(v.template.clone(), |w| w.template.name.clone());
-                format!("{} {} {} ({with})", who(g, lex, a), tr(lex, "DEFAULT_KILL_TEXT"), who(g, lex, *k))
+                let with = arm(lex, v.soldier().and_then(|m| m.weapon.as_ref()).map_or(&v.template, |w| &w.template.name));
+                (sim.players[a].team, format!("{} [{with}] {}", who(g, lex, a), who(g, lex, *k)))
             }
-            None if *k == g.player => tr(lex, "YOU_DIED"),
-            None => fill(&tr(lex, "DIED"), &[&who(g, lex, *k)]),
+            by => {
+                if let Some((_, a)) = by {
+                    out.say(Kind::Kills, 0, format!("{} {}", who(g, lex, a), tr(lex, "TEAM_KILL")));
+                }
+                (0, if *k == g.player { tr(lex, "YOU_DIED") } else { format!("{} {}", who(g, lex, *k), tr(lex, "DEATH")) })
+            }
         };
         info!("kill: {line}");
-        f.lines.push((sim.clock.time, line));
+        out.say(Kind::Kills, team, line);
     }
-    // the flags taken and lost
+    // the flags taken (the original says nothing of one lost)
     if let Some(c) = sim.modes.conquest.as_ref() {
         if c.log.len() < f.seen_cp {
             f.seen_cp = 0;
         }
         for &(_, k, e) in &c.log[f.seen_cp..] {
-            let flag = c.points[k].template.name.clone();
-            let side = |t: u32| tr(lex, if t == 1 { "THE_AXIS" } else { "THE_ALLIES" });
-            let line = match e {
-                bytefield_sim::conquest::CpEvent::Taken(t) => format!("{}: {flag}", tr(lex, if t == 1 { "AXIS_CAPTURED" } else { "ALLIES_CAPTURED" })),
-                bytefield_sim::conquest::CpEvent::Lost(t) => fill(&tr(lex, "LOST_FLAG"), &[&side(t), &flag]),
-            };
+            let bytefield_sim::conquest::CpEvent::Taken(team) = e else { continue };
+            let line = format!("[{}] {}", tr(lex, &c.points[k].template.name), tr(lex, if team == 1 { "AXIS_CAPTURED" } else { "ALLIES_CAPTURED" }));
             info!("flag: {line}");
-            f.lines.push((sim.clock.time, line));
+            out.say(Kind::News, team, line);
         }
         f.seen_cp = c.log.len();
     }
@@ -445,6 +431,8 @@ fn feed(g: &Game, lex: &Lexicon, f: &mut Feed) {
         }
         for &(_, _, e) in &c.log[f.seen_ctf..] {
             use bytefield_sim::ctf::FlagEvent::*;
+            // (HYPOTHESIS: in the colour of who did it)
+            let team = if let Taken(k) | Returned(k) | Captured(k) = e { sim.players[k].team } else { 0 };
             let line = match e {
                 Taken(k) => format!("{} {}", who(g, lex, k), tr(lex, "STOLE_THE_FLAG")),
                 Returned(k) => format!("{} {}", who(g, lex, k), tr(lex, "RETURNED_THE_FLAG")),
@@ -453,7 +441,7 @@ fn feed(g: &Game, lex: &Lexicon, f: &mut Feed) {
                 Home => continue,
             };
             info!("flag: {line}");
-            f.lines.push((sim.clock.time, line));
+            out.say(Kind::News, team, line);
         }
         f.seen_ctf = c.log.len();
     }
@@ -473,14 +461,9 @@ fn feed(g: &Game, lex: &Lexicon, f: &mut Feed) {
                 _ => continue,
             };
             info!("objective: {line}");
-            f.lines.push((sim.clock.time, line));
+            out.say(Kind::News, ob.team, line);
         }
         f.seen_obj = o.log.len();
-    }
-    f.lines.retain(|l| sim.clock.time - l.0 < FEED_TIME);
-    let n = f.lines.len();
-    if n > FEED_LINES {
-        f.lines.drain(..n - FEED_LINES);
     }
 }
 
@@ -579,10 +562,10 @@ fn update_mode(g: Res<Game>, mut q: Query<&mut Text, With<Mode>>, mut lex: Local
 
 fn update(
     g: Res<Game>,
-    mut q: Query<&mut Text, (With<Status>, Without<Kills>, Without<Banner>, Without<Radio>, Without<Mode>)>,
-    mut kills: Query<&mut Text, (With<Kills>, Without<Banner>, Without<Radio>)>,
+    mut q: Query<&mut Text, (With<Status>, Without<Banner>, Without<Radio>, Without<Mode>)>,
+    mut messages: ResMut<Messages>,
     mut banner_q: Query<(&mut Text, &mut BackgroundColor), (With<Banner>, Without<Radio>)>,
-    mut radio_q: Query<(&mut Text, &mut TextColor), (With<Radio>, Without<Status>, Without<Kills>)>,
+    mut radio_q: Query<(&mut Text, &mut TextColor), (With<Radio>, Without<Status>)>,
     mut r: Local<RadioLines>,
     mut lex: Local<Option<Lexicon>>,
     respawn: Res<crate::respawn::RespawnUi>,
@@ -591,7 +574,7 @@ fn update(
     mut cross_arms: Query<(&CrossArm, &mut Node)>,
     mut f: Local<Feed>,
     mut board_root: Query<&mut Visibility, (With<BoardRoot>, Without<Cross>, Without<CrossGroup>)>,
-    mut boards: Query<(&mut Text, &Board), (Without<Status>, Without<Kills>, Without<Banner>, Without<Radio>)>,
+    mut boards: Query<(&mut Text, &Board), (Without<Status>, Without<Banner>, Without<Radio>)>,
 ) {
     // (a new round: what this remembered was the last one's)
     if g.is_added() {
@@ -611,7 +594,7 @@ fn update(
         }
     }
     if let Ok((mut t, mut c)) = radio_q.single_mut() {
-        let text = radio(&g, lex, &mut r);
+        let text = radio(&g, lex, &mut r, &mut messages);
         if t.0 != text {
             t.0 = text;
         }
@@ -622,13 +605,7 @@ fn update(
             c.0 = want;
         }
     }
-    feed(&g, lex, &mut f);
-    if let Ok(mut t) = kills.single_mut() {
-        let text = f.lines.iter().map(|l| l.1.as_str()).collect::<Vec<_>>().join("\n");
-        if t.0 != text {
-            t.0 = text;
-        }
-    }
+    feed(&g, lex, &mut f, &mut messages);
     // the scoreboard while Tab is held, at the round's end, and from the spawn screen
     let open = g.before.keys.contains("tab") || g.session.sim.round.round_end.is_some() || (respawn.board && g.dead());
     if let Ok(mut v) = board_root.single_mut() {
