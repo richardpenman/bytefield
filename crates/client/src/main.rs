@@ -38,6 +38,7 @@ mod graphics;
 mod decals;
 mod heat;
 mod hit_from;
+mod hit_mark;
 mod grass;
 mod hud;
 mod lang;
@@ -685,7 +686,7 @@ fn main() {
         window.fit_canvas_to_parent = true;
     }
     app.add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }).set(TaskPoolPlugin { task_pool_options: pools }).set(userlog::plugin()).set(bevy::render::RenderPlugin { synchronous_pipeline_compilation: scripted, ..default() }))
-        .add_plugins((tickets::TicketsPlugin, bmfont::BmFontPlugin))
+        .add_plugins((tickets::TicketsPlugin, bmfont::BmFontPlugin, hit_mark::HitMarkPlugin))
         .add_plugins((play::PlayPlugin, sound::SoundPlugin, hud::HudPlugin, minimap::MinimapPlugin, respawn::RespawnPlugin, briefing::BriefingPlugin, menu::MenuPlugin, gauges::GaugesPlugin, submarine::SubmarinePlugin, artview::ArtViewPlugin, hit_from::HitFromPlugin, debug::DebugPlugin, navview::NavViewPlugin, movie::MoviePlugin, flags::FlagsPlugin));
     // (the shaders before their materials: these load them as they are added)
     // (imported by the others, loaded for good)

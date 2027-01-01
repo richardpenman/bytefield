@@ -153,6 +153,9 @@ fn setup(mut commands: Commands, mono: Res<Mono>) {
     commands
         .spawn((Node { position_type: PositionType::Absolute, left: Val::Percent(50.0), top: Val::Percent(50.0), ..default() }, Cross))
         .with_children(|c| {
+            for dash in crate::hit_mark::dashes() {
+                c.spawn(dash);
+            }
             c.spawn(group(false)).with_children(|c| {
                 c.spawn(bar(0.0, 0.0, 2.0, 2.0));
                 c.spawn((bar(-17.0, 0.0, 13.0, 2.0), CrossArm(0)));
