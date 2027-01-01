@@ -41,7 +41,7 @@ const FLAG: f32 = 22.0;
 const DOT: f32 = 12.5;
 const CIRCLE: f32 = 18.0;
 /// Marks kept for the team's vehicles and soldiers, and their size against the minimap's (the same pictures in 1024: ÷1,28).
-const MARKS: usize = 96;
+const MARKS: usize = 160;
 const MARK_SCALE: f32 = 0.78;
 /// Kits there may be (`game.setKit <team> 0..4`).
 const KITS: usize = 5;

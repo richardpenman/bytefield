@@ -5,7 +5,7 @@
 //! (`game.setStaticMinimap 1`); three zooms with N (`c_PIZoomMap`), and M (`c_PIMap`) for the
 //! whole map (its combat area, 655 px, from the same corner). On it:
 //! - the player, `Minimap/minimap_icon_ring_32x32` turned to where it faces;
-//! - its team on foot (`minimap_icon_soldier_16x16`) and its team's vehicles (each its
+//! - its team on foot (`minimap_icon_soldier_16x16`), its team's vehicles and, grey, the empty ones near (each its
 //!   template's `setMinimapIcon`, `setMinimapIconSize`), in the team's colour, turned;
 //! - the flags: the owner's (its soldiers' `setControlPointIcon`, or `conp_neutral`), a base's
 //! crossed out (`baseflag_` and the same); not drawn out of the window;
@@ -40,7 +40,7 @@ const BIG_SIDE: f32 = 655.0;
 /// The picture's opacity (`game.setMinimapTransparency 20`: 20 % see-through).
 const OPACITY: f32 = 0.8;
 /// How many icons it keeps.
-const ICONS: usize = 96;
+const ICONS: usize = 160;
 /// The squares of the grid over the terrain.
 const GRID: f32 = 8.0;
 /// `Game.setSonarRotationSpeed 0.025` (`Menu.con`): how far the sonar's line turns each frame (radians; the
@@ -237,24 +237,49 @@ pub(crate) struct Mark {
     pub turn: f32,
 }
 
-/// What the team has on the map, the player apart: its vehicles (each its template's icon), then its soldiers on foot.
+/// How near an empty vehicle is to be on the map, m.
+///
+/// In two videos of the original on archive.org (level 2), played on servers, those within some 480 m of the player are there and none
+/// farther (youtube-WJv6ol4XNSE, the Philippines' whole map at 35 and 232 s; youtube-7y0eW_gkLxk, Kharkov at 156 s).
+// HYPOTHESIS: that it is a distance, and the same in a game alone: it may be only what a server tells of.
+const EMPTY_M: f32 = 480.0;
+
+/// What colour a vehicle has on `team`'s map, if it is there: the team's with one of its own in it, grey when empty, whoever's it
+/// was (in the same videos a jeep by the flag is grey at 66 s and blue at 67 s, as somebody gets in); the enemy's are not shown.
+fn vehicle_tint(rider: Option<u32>, team: u32, far: f32) -> Option<Color> {
+    match rider {
+        Some(t) => (t == team).then(|| team_color(t)),
+        None => (far <= EMPTY_M).then(|| team_color(0)),
+    }
+}
+
+/// What the team has on the map, the player apart: its vehicles and the empty ones near (each its template's icon), then its soldiers
+/// on foot.
 pub(crate) fn team_marks(g: &Game, team: u32, pics: &mut impl FnMut(&str) -> Option<Handle<Image>>) -> Vec<Mark> {
     let sim = &g.session.sim;
     let mut list = Vec::new();
     let soldier_icon = pics("Minimap/minimap_icon_soldier_16x16");
-    // a vehicle's team: who rides it, or the team its spawners give its template
+    // a vehicle's team: who rides it
     let mut riders = std::collections::HashMap::new();
     for p in sim.players.iter().filter(|p| p.alive) {
         if let Some(k) = p.soldier.and_then(|s| sim.vehicles[s].entry.inside) {
             riders.insert(k, p.team);
         }
     }
-    let spawned = |t: &str| sim.world.level.spawners.iter().flat_map(|s| &s.templates).find(|(_, n)| n.eq_ignore_ascii_case(t)).map(|(team, _)| *team);
-    for (_, v) in sim.vehicles.iter().enumerate().filter(|&(k, v)| !v.removed && v.in_world() && !v.has_soldier_contact() && riders.get(&k).copied().or_else(|| spawned(&v.template)) == Some(team)) {
+    let eye = g.camera.1.translation;
+    for (k, v) in sim.vehicles.iter().enumerate().filter(|(_, v)| !v.removed && v.in_world() && !v.has_soldier_contact()) {
+        let (x, z) = (v.craft.body.pos[0], v.craft.body.pos[2]);
+        // (the camera's z is the other way)
+        let Some(tint) = vehicle_tint(riders.get(&k).copied(), team, (x - eye.x).hypot(z + eye.z)) else { continue };
+        if v.armor.as_ref().is_some_and(|a| a.destroyed) {
+            continue;
+        }
         let Some(icon) = last_arg(g, &v.template, "setMinimapIcon") else { continue };
         let size = last_arg(g, &v.template, "setMinimapIconSize").and_then(|s| s.parse::<f32>().ok()).unwrap_or(16.0);
-        list.push(Mark { image: pics(&icon), x: v.craft.body.pos[0], z: v.craft.body.pos[2], side: size, tint: team_color(team), turn: heading(v.craft.body.rows[2]) });
+        list.push(Mark { image: pics(&icon), x, z, side: size, tint, turn: heading(v.craft.body.rows[2]) });
     }
+    // (the empty ones under the others)
+    list.sort_by_key(|m| m.tint != team_color(0));
     for (k, p) in sim.players.iter().enumerate() {
         if k == g.player || !p.alive || p.team != team {
             continue;
@@ -451,6 +476,15 @@ fn update(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_empty_vehicle_is_grey_and_an_enemy_s_is_not_there() {
+        use super::{team_color, vehicle_tint};
+        assert_eq!(vehicle_tint(Some(2), 2, 1500.0), Some(team_color(2)), "the team's, however far");
+        assert_eq!(vehicle_tint(None, 2, 100.0), Some(team_color(0)));
+        assert_eq!(vehicle_tint(None, 2, 600.0), None, "empty and far");
+        assert_eq!(vehicle_tint(Some(1), 2, 10.0), None, "the enemy's");
+    }
+
     #[test]
     fn the_squares_are_the_originals() {
         // the player at the allies' base of El Alamein was in F5
