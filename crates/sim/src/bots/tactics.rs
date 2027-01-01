@@ -383,7 +383,7 @@ mod tests {
 
     /// On a real map (Berlin, from a minute and a half in): of the soldiers on foot that see an enemy within 60 m, the firing spot found is hidden crouched
     /// from that enemy and sees it standing (or a step aside, the corner option), is reached first, and costs no more than the rays allowed;
-    /// with the cover points too, and they find a spot for at least as many with fewer rays.
+    /// with the cover points too, and they find a spot for about as many with fewer rays per spot.
     #[test]
     fn the_firing_spot_is_a_parapet() {
         let Some(game) = bytefield_testdata::base() else { return };
@@ -400,15 +400,13 @@ mod tests {
         }
         let maps = crate::bots::body::Maps::prepare(&w);
         let (mut asked, mut found, mut rays) = (0, [0; 2], [0; 2]);
-        // (the soldiers in contact at one moment depend on how the round went: every half minute from 60 to 180 s, until four)
+        // (the soldiers in contact at one moment depend on how the round went, and a handful of them says little about which way
+        // finds more: every five seconds from 60 to 180 s, which is a hundred or more)
         for _ in 0..60 * 30 {
             s.step();
         }
-        for _ in 0..5 {
-            if asked >= 4 {
-                break;
-            }
-            for _ in 0..30 * 30 {
+        for _ in 0..24 {
+            for _ in 0..5 * 30 {
                 s.step();
             }
             for k in 0..s.players.len() {
@@ -428,9 +426,12 @@ mod tests {
                 }
             }
         }
-        assert!(asked >= 4, "only {asked} soldiers in contact");
-        assert!(found[0] >= 1, "no firing spot for any of {asked}");
-        eprintln!("asked {asked}: found {found:?}, rays per spot found {:?}", [0, 1].map(|i| rays[i] as f32 / found[i].max(1) as f32));
-        assert!(found[1] >= found[0], "the cover points found fewer spots: {found:?} of {asked}");
+        assert!(asked >= 50, "only {asked} soldiers in contact");
+        assert!(found[0] * 2 >= asked, "a firing spot for only {} of {asked}", found[0]);
+        let per_spot = [0, 1].map(|i| rays[i] as f32 / found[i].max(1) as f32);
+        eprintln!("asked {asked}: found {found:?}, rays per spot found {per_spot:?}");
+        // (over ten rounds the cover points find a few per cent more, but in a single one they have found up to 15 % fewer)
+        assert!(found[1] * 5 >= found[0] * 4, "the cover points found far fewer spots: {found:?} of {asked}");
+        assert!(per_spot[1] < per_spot[0], "the cover points took more rays per spot: {per_spot:?}");
     }
 }

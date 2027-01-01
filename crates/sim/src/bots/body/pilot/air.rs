@@ -11,6 +11,7 @@ impl Pilot {
         let middle = [area[0] + 0.5 * area[2], area[1] + 0.5 * area[3]];
         let busy = self.lock.is_some() || self.fight.chased() || shooter.target.is_some() || matches!(self.run, Some(Run { phase: RunPhase::In, .. }));
         self.homeward = goes_home(self.homeward, area, a.pos, a.vel, a.f, busy);
+        self.fight.homeward = self.homeward;
         if self.dogfight_takes_over(v, i, axes, others, rng, shooter, a, player) {
             return;
         }
@@ -52,7 +53,7 @@ impl Pilot {
             let refuge = if super::super::dogfight::fighter(i) { None } else { v.flags().iter().filter(|b| b.team == v.me.team).map(|b| b.pos).min_by(|a, b| flat(pos, [a[0], a[2]]).total_cmp(&flat(pos, [b[0], b[2]]))) };
             let ordered = self.flight.and_then(|o| if let FlightEnd::Engage { player } = o.end { Some(player) } else { None });
             let attacking = matches!(self.flight, Some(FlightOrder { end: FlightEnd::Pass { .. }, .. })) || (shooter.target.is_some() && !Pilot::target_flies(v, others, shooter.target));
-            let skill = super::super::dogfight::Skill { error_degrees: shooter.error_degrees, reaction_s: shooter.median_reaction, ordered, taken: &self.taken, attacking, homeward: self.homeward, refuge };
+            let skill = super::super::dogfight::Skill { error_degrees: shooter.error_degrees, reaction_s: shooter.median_reaction, ordered, taken: &self.taken, attacking, refuge };
             if let Some(fight) = self.fight.fly(v, i, others, rng, &mut self.lock, &skill, &|x, z| Pilot::ground(v, x, z), player) {
                 if trace_air() && v.time >= self.trace_t + 1.0 {
                     self.trace_t = v.time;
