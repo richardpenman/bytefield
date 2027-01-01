@@ -25,6 +25,7 @@ mod artview;
 mod assets;
 mod backdrop;
 mod bmfont;
+mod campaign;
 mod controls;
 mod debug;
 mod navview;
@@ -331,7 +332,7 @@ fn setup(mut sp: Spawn) {
 }
 
 /// The menu's choice: the round it asked for, with the command line's other options.
-fn from_menu(chosen: Res<menu::Chosen>, settings: Res<settings::Settings>, preloaded: Option<ResMut<menu::Preloaded>>, mut sp: Spawn) {
+fn from_menu(chosen: Res<menu::Chosen>, playing: Option<Res<campaign::Playing>>, settings: Res<settings::Settings>, preloaded: Option<ResMut<menu::Preloaded>>, mut sp: Spawn) {
     let mut args = parse_args().expect("arguments");
     (args.mod_name, args.level, args.mode, args.team, args.bots) = (chosen.mod_name.clone(), chosen.level.clone(), chosen.mode.clone(), chosen.team, chosen.bots);
     args.connect = chosen.connect.clone();
@@ -340,7 +341,12 @@ fn from_menu(chosen: Res<menu::Chosen>, settings: Res<settings::Settings>, prelo
     args.argv = replay::menu_argv(&args.argv, &args.mod_name, &args.level, &args.mode, args.team, args.bots, chosen.friendly_fire);
     sp.commands.remove_resource::<menu::Chosen>();
     let (game, mod_name) = (args.game.clone(), args.mod_name.clone());
-    let page = if args.connect.is_some() { menu::Page::Join } else { menu::Page::CreateGame };
+    let page = match playing.as_ref().map(|p| p.battle) {
+        _ if args.connect.is_some() => menu::Page::Join,
+        Some(Some(_)) => menu::Page::Campaign,
+        Some(None) => menu::Page::Skirmish,
+        None => menu::Page::CreateGame,
+    };
     // (the level the menu read while its loading screen showed, if it is this one)
     sp.commands.remove_resource::<menu::Preloaded>();
     let world = preloaded.and_then(|mut p| (p.mod_name == args.mod_name && p.level == args.level && p.mode == args.mode && args.connect.is_none()).then(|| p.world.take()).flatten());
@@ -687,7 +693,7 @@ fn main() {
         window.fit_canvas_to_parent = true;
     }
     app.add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }).set(TaskPoolPlugin { task_pool_options: pools }).set(userlog::plugin()).set(bevy::render::RenderPlugin { synchronous_pipeline_compilation: scripted, ..default() }))
-        .add_plugins((tickets::TicketsPlugin, bmfont::BmFontPlugin, hit_mark::HitMarkPlugin))
+        .add_plugins((tickets::TicketsPlugin, bmfont::BmFontPlugin, campaign::CampaignPlugin, hit_mark::HitMarkPlugin))
         .add_plugins(messages::MessagesPlugin)
         .add_plugins((play::PlayPlugin, sound::SoundPlugin, hud::HudPlugin, minimap::MinimapPlugin, respawn::RespawnPlugin, briefing::BriefingPlugin, menu::MenuPlugin, gauges::GaugesPlugin, submarine::SubmarinePlugin, artview::ArtViewPlugin, hit_flash::HitFlashPlugin, debug::DebugPlugin, navview::NavViewPlugin, movie::MoviePlugin, flags::FlagsPlugin));
     // (the shaders before their materials: these load them as they are added)

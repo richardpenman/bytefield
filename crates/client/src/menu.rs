@@ -1,8 +1,8 @@
 //! The menu: the original's screens made again by hand in `bevy_ui`, from what its
 //! menu files (`menu.rfa`, MemeFile 2.0) say: where each thing is on an 800×600 screen, the
 //! buttons' pictures (normal, under the mouse, pressed) and the lexicon's keys of the texts, in the
-//! chosen language. What it does is ours: the main bar, multiplayer → create game (mod, level,
-//! game type, team, bots) and start, which loads the round as the command line does.
+//! chosen language. What it does is ours: the main bar, single player → the campaign or an instant battle, multiplayer →
+//! create game (mod, level, game type, team, bots) and start, which loads the round as the command line does.
 
 use std::path::{Path, PathBuf};
 
@@ -42,6 +42,10 @@ const HEADER_FILL: Color = Color::srgb(0.30, 0.29, 0.25);
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
     Main,
+    /// single player: the campaign and the instant battles (`campaign.rs`)
+    Singleplayer,
+    Campaign,
+    Skirmish,
     Multiplayer,
     CreateGame,
     /// the mods (`CustomGameMenu`): one is picked and activated, and the menu is that mod's
@@ -72,6 +76,8 @@ enum Act {
     Scroll(i32),
     Mode(usize),
     Team,
+    /// forget the campaign and begin another
+    NewCampaign,
     Bots(i32),
     FriendlyFire(i32),
     Start,
@@ -114,12 +120,15 @@ enum Act {
 enum Ask {
     Exit,
     Disconnect,
+    NewCampaign,
 }
 
 /// A level of the mod: its directory's name and the game types it has (of `MODES`).
 struct LevelInfo {
     name: String,
     modes: Vec<usize>,
+    /// it has a single player's setup for each side
+    single: bool,
 }
 
 #[derive(Resource)]
@@ -144,6 +153,8 @@ pub struct Menu {
     bots: u32,
     /// FRIENDLY FIRE, %
     friendly_fire: u32,
+    /// the single player campaign, as the settings have it
+    campaign: crate::campaign::Progress,
     page: Page,
     dirty: bool,
     /// the question over the screen: only its YES and NO answer
@@ -257,6 +268,10 @@ fn step_act(name: &str) -> Option<Act> {
     Some(match name {
         "main" => Act::Go(Page::Main),
         "multiplayer" => Act::Go(Page::Multiplayer),
+        "singleplayer" => Act::Go(Page::Singleplayer),
+        "campaign" => Act::Go(Page::Campaign),
+        "skirmish" => Act::Go(Page::Skirmish),
+        "new-campaign" => Act::NewCampaign,
         "create" => Act::Go(Page::CreateGame),
         "custom" => Act::Go(Page::CustomGame),
         "mod+" => Act::PickMod(usize::MAX),
@@ -414,10 +429,11 @@ fn levels(vfs: &Vfs) -> Vec<LevelInfo> {
         let p: Vec<&str> = path.split('/').collect();
         if p.len() == 4 && p[0].eq_ignore_ascii_case("bf1942") && p[1].eq_ignore_ascii_case("levels") && p[3].eq_ignore_ascii_case("init.con") {
             let modes = MODES.iter().enumerate().filter(|(_, (m, _))| vfs.exists(&format!("bf1942/levels/{}/GameTypes/{m}.con", p[2]))).map(|(i, _)| i).collect();
-            out.push(LevelInfo { name: p[2].to_string(), modes });
+            let single = [1, 2].iter().all(|&t| vfs.exists(&format!("bf1942/levels/{}/{}.con", p[2], crate::campaign::mode(t))));
+            out.push(LevelInfo { name: p[2].to_string(), modes, single });
         }
     }
-    out.retain(|l| !l.modes.is_empty());
+    out.retain(|l| !l.modes.is_empty() || l.single);
     out
 }
 
@@ -446,6 +462,7 @@ impl Menu {
             team: settings.team,
             bots: settings.bots,
             friendly_fire: settings.friendly_fire,
+            campaign: settings.campaign.clone(),
             page,
             dirty: true,
             asking: None,
@@ -478,6 +495,7 @@ impl Menu {
             m.scroll = l.saturating_sub(LEVEL_ROWS / 2);
             m.mode = m.modes().iter().position(|&i| MODES[i].0 == settings.last_mode).unwrap_or(0);
         }
+        m.opened();
         Ok(m)
     }
 
@@ -526,6 +544,7 @@ impl Menu {
     /// Whether `act` opened the page shown (its button stays pressed)
     fn page_of(&self, act: Act) -> bool {
         match act {
+            Act::Go(Page::Singleplayer) => matches!(self.page, Page::Singleplayer | Page::Campaign | Page::Skirmish),
             Act::Go(Page::Multiplayer) => matches!(self.page, Page::Multiplayer | Page::CreateGame | Page::Join),
             Act::Go(Page::Options) => matches!(self.page, Page::Options | Page::Video | Page::Effects | Page::Controls),
             Act::ControlsMap(map) => self.controls_map == map,
@@ -542,6 +561,45 @@ impl Menu {
 
     fn modes(&self) -> &[usize] {
         self.levels.get(self.level).map_or(&[], |l| &l.modes)
+    }
+
+    /// The page is a single player's battle about to be chosen.
+    fn single(&self) -> bool {
+        matches!(self.page, Page::Campaign | Page::Skirmish)
+    }
+
+    /// The levels the page lists, by their places in `levels`: all, those for a single player, or the campaign's as far as it has come.
+    fn listed(&self) -> Vec<usize> {
+        match self.page {
+            Page::Campaign => crate::campaign::BATTLES.iter().take(self.campaign.open()).filter_map(|b| self.levels.iter().position(|l| l.single && l.name.eq_ignore_ascii_case(b))).collect(),
+            Page::Skirmish => (0..self.levels.len()).filter(|&i| self.levels[i].single).collect(),
+            _ => (0..self.levels.len()).filter(|&i| !self.levels[i].modes.is_empty()).collect(),
+        }
+    }
+
+    /// A page with a list of levels has opened (or its list is another): one of its own is picked, the campaign's next battle on that page.
+    fn opened(&mut self) {
+        if !matches!(self.page, Page::CreateGame | Page::Campaign | Page::Skirmish) {
+            return;
+        }
+        let listed = self.listed();
+        if self.page == Page::Campaign || !listed.contains(&self.level) {
+            let to = if self.page == Page::Campaign { listed.last() } else { listed.first() };
+            self.level = to.copied().unwrap_or(0);
+            self.mode = 0;
+        }
+        let at = listed.iter().position(|&i| i == self.level).unwrap_or(0);
+        self.scroll = scroll_to(self.scroll.min(listed.len().saturating_sub(LEVEL_ROWS)), at, LEVEL_ROWS);
+    }
+
+    /// The side to play on: a campaign begun keeps its own.
+    fn side(&self) -> u32 {
+        if self.page == Page::Campaign && self.campaign.begun() { self.campaign.team } else { self.team }
+    }
+
+    /// The game mode of what is chosen.
+    fn chosen_mode(&self) -> &'static str {
+        if self.single() { crate::campaign::mode(self.side()) } else { self.modes().get(self.mode).map_or("conquest", |&i| MODES[i].0) }
     }
 }
 
@@ -614,6 +672,7 @@ fn build(mut commands: Commands, mut menu: ResMut<Menu>, settings: Res<Settings>
         };
         (picture, bar, name.map_or(String::new(), |l| text(&m.lexicon, &l).trim().to_string()))
     });
+    let say = |lex: &[Lexicon; 2], k: &str| text(lex, k).trim().to_string();
     let loading_title = text(&m.lexicon, "BRIEFING_LOADING").trim().to_string();
     let cancel_title = text(&m.lexicon, "LOADING_PRESS_ESCAPE_TO_CANCEL").trim().to_string();
 
@@ -633,26 +692,40 @@ fn build(mut commands: Commands, mut menu: ResMut<Menu>, settings: Res<Settings>
             };
             let page = m.page;
             let multi = matches!(page, Page::Multiplayer | Page::CreateGame | Page::Join);
-            button(s, 4.0, 4.0, multiplay, Act::Go(Page::Multiplayer), &knapp, multi);
+            let single = matches!(page, Page::Singleplayer | Page::Campaign | Page::Skirmish);
+            button(s, 4.0, 4.0, say(&m.lexicon, "MENU_SINGLEPLAY"), Act::Go(Page::Singleplayer), &knapp, single);
+            button(s, 112.0, 4.0, multiplay, Act::Go(Page::Multiplayer), &knapp, multi);
             let opts = matches!(page, Page::Options | Page::Video | Page::Effects | Page::Controls);
-            button(s, 112.0, 4.0, options, Act::Go(Page::Options), &knapp, opts);
+            button(s, 220.0, 4.0, options, Act::Go(Page::Options), &knapp, opts);
             if m.in_game {
                 // (`ExitMenu`: MENU_DISCONNECT)
-                button(s, 220.0, 4.0, disconnect, Act::Ask(Ask::Disconnect), &knapp, false);
+                button(s, 328.0, 4.0, disconnect, Act::Ask(Ask::Disconnect), &knapp, false);
             } else {
                 // after OPTIONS, as in the original's bar (`MainNavigationCustomGame`); not over a round, whose mod is the server's
-                button(s, 220.0, 4.0, custom, Act::Go(Page::CustomGame), &knapp, page == Page::CustomGame);
+                button(s, 328.0, 4.0, custom, Act::Go(Page::CustomGame), &knapp, page == Page::CustomGame);
             }
-            button(s, 328.0, 4.0, exit, Act::Ask(Ask::Exit), &knapp, false);
+            button(s, 436.0, 4.0, exit, Act::Ask(Ask::Exit), &knapp, false);
             if multi {
                 // the second bar (`MultiplayerNavigation`, 108 apart)
                 button(s, 112.0, 30.0, create, Act::Go(Page::CreateGame), &knapp2, page == Page::CreateGame);
                 button(s, 220.0, 30.0, join.clone(), Act::Go(Page::Join), &knapp2, page == Page::Join);
             }
-            if page == Page::CreateGame {
+            if single {
+                // the second bar (`SingleplayerNavigation`); CAMPAIGN only with the campaign's levels (a mod may have none)
+                if m.levels.iter().any(|l| l.single && crate::campaign::battle(&l.name).is_some()) {
+                    button(s, 4.0, 30.0, say(&m.lexicon, "MENU_CAMPAIGN"), Act::Go(Page::Campaign), &knapp2, page == Page::Campaign);
+                }
+                button(s, 112.0, 30.0, say(&m.lexicon, "MENU_SKIRMISH"), Act::Go(Page::Skirmish), &knapp2, page == Page::Skirmish);
+            }
+            if page == Page::CreateGame || m.single() {
                 create_game(s, m, &mut images);
-                // `CreateGameNavigation` (500, 535)
-                button(s, 660.0, 545.0, start, Act::Start, &knapp3, false);
+                // `CreateGameNavigation` (500, 535), `CampaignNavigation`, whose button is CONTINUE with a campaign begun
+                let begun = page == Page::Campaign && m.campaign.begun();
+                if begun {
+                    button(s, 552.0, 545.0, say(&m.lexicon, "SINGLEPLAYER_NEW_CAMPAIGN"), Act::Ask(Ask::NewCampaign), &knapp3, false);
+                }
+                let go = if begun { say(&m.lexicon, "DEBRIEFING_CONTINUE") } else { start };
+                button(s, 660.0, 545.0, go, Act::Start, &knapp3, false);
             }
             if page == Page::CustomGame {
                 custom_game(s, m, &mut images);
@@ -688,6 +761,7 @@ fn build(mut commands: Commands, mut menu: ResMut<Menu>, settings: Res<Settings>
                 let (question, yes) = match ask {
                     Ask::Exit => ("CONFIRMATION_QUIT", Act::Exit),
                     Ask::Disconnect => ("CONFIRMATION_DISCONNECT_GAME", Act::Disconnect),
+                    Ask::NewCampaign => ("SINGLEPLAYER_NEW_CAMPAIGN", Act::NewCampaign),
                 };
                 let say = |k: &str| text(&m.lexicon, k).trim().to_string();
                 s.spawn((rect(0.0, 0.0, W, H), BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.45))));
@@ -1070,19 +1144,33 @@ fn create_game(s: &mut ChildSpawnerCommands, m: &mut Menu, images: &mut Assets<I
         let mut c = n.chars();
         c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
     };
-    let rows: Vec<(usize, String)> = m.levels.iter().enumerate().skip(m.scroll).take(LEVEL_ROWS).map(|(i, l)| (i, level_name(l))).collect();
-    let modes: Vec<String> = m.modes().iter().map(|&i| t(m, MODES[i].1)).collect();
-    let team = if m.team == 1 { t(m, "SINGLEPLAYER_TEAM_AXIS") } else { t(m, "SINGLEPLAYER_TEAM_ALLIES") };
-    let settings = [
+    let rows: Vec<(usize, String)> = m.listed().into_iter().skip(m.scroll).take(LEVEL_ROWS).map(|i| (i, level_name(&m.levels[i]))).collect();
+    // (a single player's has no game types to choose: in their place, the campaign's results so far, `CampaignMenu`'s STATISTICS)
+    let single = m.single();
+    let modes: Vec<String> = if single { Vec::new() } else { m.modes().iter().map(|&i| t(m, MODES[i].1)).collect() };
+    let result = (m.page == Page::Campaign).then(|| m.levels.get(m.level)).flatten().and_then(|l| m.campaign.results.get(crate::campaign::battle(&l.name)?)).map(|r| t(m, r.key()));
+    let team = if m.side() == 1 { t(m, "SINGLEPLAYER_TEAM_AXIS") } else { t(m, "SINGLEPLAYER_TEAM_ALLIES") };
+    let mut settings = vec![
         (t(m, "MAPVOTE_MOD").to_uppercase(), m.mods[m.mod_index].clone(), Act::Mod(-1), Act::Mod(1)),
         (t(m, "SINGLEPLAYER_TEAM"), team, Act::Team, Act::Team),
         (t(m, "GENERAL_OPTIONS_PERCENTAGE_OF_BOTS"), m.bots.to_string(), Act::Bots(-4), Act::Bots(4)),
         // the original's slider (`CREATE_GAME_FRIENDLY_FIRE`, 0–100 %); here by tens
         (t(m, "CREATE_GAME_FRIENDLY_FIRE"), format!("{} %", m.friendly_fire), Act::FriendlyFire(-10), Act::FriendlyFire(10)),
     ];
+    if single {
+        // (the mod is the one the menu is in: CUSTOM GAME)
+        settings.remove(0);
+    }
+    // (a campaign's side is for all its battles)
+    let fixed = m.page == Page::Campaign && m.campaign.begun();
     let (level, mode) = (m.level, m.mode);
-    let title = t(m, "CREATE_GAME");
-    let (levels_title, types_title) = (t(m, "CREATE_GAME_LEVELS"), t(m, "CREATE_GAME_GAME_TYPE"));
+    let title = t(m, match m.page {
+        Page::Campaign if fixed => "SINGLEPLAYER_CONTINUE_CAMPAIGN",
+        Page::Campaign => "SINGLEPLAYER_NEW_CAMPAIGN",
+        Page::Skirmish => "SINGLEPLAYER_SKIRMISH",
+        _ => "CREATE_GAME",
+    });
+    let (levels_title, types_title) = (t(m, "CREATE_GAME_LEVELS"), t(m, if single { "SINGLEPLAYER_STATISTICS" } else { "CREATE_GAME_GAME_TYPE" }));
 
     s.spawn(Node { overflow: Overflow::clip(), ..rect(10.0, 100.0, 780.0, 440.0) }).with_children(|f| {
         // the settings
@@ -1091,9 +1179,11 @@ fn create_game(s: &mut ChildSpawnerCommands, m: &mut Menu, images: &mut Assets<I
             for (k, (label, value, less, more)) in settings.into_iter().enumerate() {
                 let y = 45.0 + 30.0 * k as f32;
                 p.spawn(rect(17.0, y + 4.0, 170.0, 20.0)).with_child((Text::new(label), font(11.0), TextColor(LIST_TEXT)));
-                p.spawn((rect(190.0, y - 4.0, 16.0, 32.0), picture(left[0].clone()), Button { act: less, pictures: pics(&left) }));
                 p.spawn(Node { justify_content: JustifyContent::Center, ..rect(208.0, y + 4.0, 110.0, 20.0) }).with_child((Text::new(value), font(11.0), TextColor(LIST_TEXT)));
-                p.spawn((rect(320.0, y - 4.0, 16.0, 32.0), picture(right[0].clone()), Button { act: more, pictures: pics(&right) }));
+                if !(fixed && less == Act::Team) {
+                    p.spawn((rect(190.0, y - 4.0, 16.0, 32.0), picture(left[0].clone()), Button { act: less, pictures: pics(&left) }));
+                    p.spawn((rect(320.0, y - 4.0, 16.0, 32.0), picture(right[0].clone()), Button { act: more, pictures: pics(&right) }));
+                }
             }
         });
         // the level's picture
@@ -1110,9 +1200,15 @@ fn create_game(s: &mut ChildSpawnerCommands, m: &mut Menu, images: &mut Assets<I
                 l.spawn((rect(6.0, 29.0 + ROW * n as f32, 158.0, ROW), BackgroundColor(bg), Button { act: Act::Level(i), pictures: None })).with_child((Text::new(name), font(10.5), TextColor(LIST_TEXT)));
             }
         });
-        // the game types
+        // the game types, or how the picked battle of the campaign ended
+        if single && result.is_none() {
+            return;
+        }
         f.spawn((rect(585.0, 25.0, 256.0, 128.0), picture(types))).with_children(|g| {
             g.spawn(rect(17.0, 8.0, 150.0, 20.0)).with_child((Text::new(types_title), font(11.0), TextColor(BUTTON_TEXT)));
+            if let Some(r) = result {
+                g.spawn(rect(12.0, 32.0, 158.0, ROW)).with_child((Text::new(r), font(10.5), TextColor(LIST_TEXT)));
+            }
             for (n, name) in modes.into_iter().enumerate() {
                 let bg = if n == mode { LIST_PICKED } else { Color::NONE };
                 g.spawn((rect(6.0, 30.0 + ROW * n as f32, 158.0, ROW), BackgroundColor(bg), Button { act: Act::Mode(n), pictures: None })).with_child((Text::new(name), font(10.5), TextColor(LIST_TEXT)));
@@ -1142,7 +1238,11 @@ fn buttons(
     if let Some(a) = menu.pending.take() {
         act = Some(match a {
             // (the next level of the list)
-            Act::Level(usize::MAX) => Act::Level((menu.level + 1) % menu.levels.len().max(1)),
+            Act::Level(usize::MAX) => {
+                let l = menu.listed();
+                let at = l.iter().position(|&i| i == menu.level).map_or(0, |k| k + 1);
+                Act::Level(l.get(at % l.len().max(1)).copied().unwrap_or(0))
+            }
             Act::PickMod(usize::MAX) => Act::PickMod((menu.mod_pick + 1) % menu.mods.len().max(1)),
             a => a,
         });
@@ -1163,7 +1263,7 @@ fn buttons(
             }
         }
         // (with the question up, only its answers)
-        if over && mouse.just_pressed(MouseButton::Left) && (asking.is_none() || matches!(b.act, Act::No | Act::Exit | Act::Disconnect)) {
+        if over && mouse.just_pressed(MouseButton::Left) && (asking.is_none() || matches!(b.act, Act::No | Act::Exit | Act::Disconnect | Act::NewCampaign)) {
             act = Some(b.act);
         }
         if over {
@@ -1205,6 +1305,7 @@ fn buttons(
                 m.mod_scroll = m.mod_scroll.min(m.mod_pick).max((m.mod_pick + 1).saturating_sub(MOD_ROWS));
             }
             m.page = p;
+            m.opened();
         }
         Act::Exit => {
             exit.write(AppExit::Success);
@@ -1248,10 +1349,17 @@ fn buttons(
         Act::Scroll(d) => scroll(m, d),
         Act::Mode(i) => m.mode = i,
         Act::Team => m.team = 3 - m.team,
+        Act::NewCampaign => {
+            m.asking = None;
+            m.campaign = Default::default();
+            settings.campaign = Default::default();
+            settings.save();
+            m.opened();
+        }
         Act::Bots(d) => m.bots = (m.bots as i32 + d).clamp(0, MAX_BOTS as i32) as u32,
         Act::FriendlyFire(d) => m.friendly_fire = (m.friendly_fire as i32 + d).clamp(0, 100) as u32,
         Act::Start => {
-            if m.levels.get(m.level).is_some() {
+            if m.listed().contains(&m.level) {
                 m.loading = Some(load_frames());
             }
         }
@@ -1360,7 +1468,7 @@ fn buttons(
 }
 
 fn scroll(m: &mut Menu, d: i32) {
-    let max = m.levels.len().saturating_sub(LEVEL_ROWS) as i32;
+    let max = m.listed().len().saturating_sub(LEVEL_ROWS) as i32;
     m.scroll = (m.scroll as i32 + d).clamp(0, max) as usize;
 }
 
@@ -1378,7 +1486,7 @@ fn wheel(mut menu: ResMut<Menu>, mut events: MessageReader<MouseWheel>) {
             MouseScrollUnit::Pixel => e.y / 10.0,
         };
     }
-    if d != 0.0 && menu.page == Page::CreateGame {
+    if d != 0.0 && (menu.page == Page::CreateGame || menu.single()) {
         scroll(&mut menu, -d.round() as i32);
         menu.dirty = true;
     }
@@ -1402,20 +1510,22 @@ fn typing(mut menu: ResMut<Menu>, mut keys: MessageReader<bevy::input::keyboard:
         if !k.state.is_pressed() || menu.loading.is_some() || menu.asking.is_some() {
             continue;
         }
-        if menu.page == Page::CreateGame {
+        if menu.page == Page::CreateGame || menu.single() {
             // (from the one asked for already, if two come in a frame; `buttons` picks it, with its sound)
             let at = match menu.pending {
                 Some(Act::Level(i)) if i < menu.levels.len() => i,
                 _ => menu.level,
             };
+            let listed = menu.listed();
+            let at = listed.iter().position(|&i| i == at).unwrap_or(0);
             let to = match &k.logical_key {
                 Key::ArrowUp => at.saturating_sub(1),
-                Key::ArrowDown => (at + 1).min(menu.levels.len().saturating_sub(1)),
+                Key::ArrowDown => (at + 1).min(listed.len().saturating_sub(1)),
                 _ => continue,
             };
             if to != at {
                 menu.scroll = scroll_to(menu.scroll, to, LEVEL_ROWS);
-                menu.pending = Some(Act::Level(to));
+                menu.pending = Some(Act::Level(listed[to]));
             }
             continue;
         }
@@ -1548,13 +1658,22 @@ fn load(mut commands: Commands, keys: Res<ButtonInput<KeyCode>>, mut menu: ResMu
         let a = m.address.trim().to_string();
         settings.last_server = a.clone();
         settings.team = m.team;
+        commands.remove_resource::<crate::campaign::Playing>();
         commands.insert_resource(Chosen { mod_name: String::new(), level: String::new(), mode: String::new(), team: m.team, bots: 0, friendly_fire: m.friendly_fire, connect: Some(a),
         });
     } else {
         let l = &m.levels[m.level];
-        let mode = m.modes().get(m.mode).map_or("conquest", |&i| MODES[i].0);
-        (settings.last_mod, settings.last_level, settings.last_mode, settings.team, settings.bots, settings.friendly_fire) = (m.mods[m.mod_index].clone(), l.name.clone(), mode.into(), m.team, m.bots, m.friendly_fire);
-        commands.insert_resource(Chosen { mod_name: m.mods[m.mod_index].clone(), level: l.name.clone(), mode: mode.into(), team: m.team, bots: m.bots as usize, friendly_fire: m.friendly_fire, connect: None,
+        let mode = m.chosen_mode();
+        if m.single() {
+            // (its page and its mode are not the last game created)
+            (settings.last_mod, settings.team, settings.bots, settings.friendly_fire) = (m.mods[m.mod_index].clone(), m.team, m.bots, m.friendly_fire);
+            let battle = (m.page == Page::Campaign).then(|| crate::campaign::battle(&l.name)).flatten();
+            commands.insert_resource(crate::campaign::Playing::new(battle, m.side()));
+        } else {
+            commands.remove_resource::<crate::campaign::Playing>();
+            (settings.last_mod, settings.last_level, settings.last_mode, settings.team, settings.bots, settings.friendly_fire) = (m.mods[m.mod_index].clone(), l.name.clone(), mode.into(), m.team, m.bots, m.friendly_fire);
+        }
+        commands.insert_resource(Chosen { mod_name: m.mods[m.mod_index].clone(), level: l.name.clone(), mode: mode.into(), team: m.side(), bots: m.bots as usize, friendly_fire: m.friendly_fire, connect: None,
         });
     }
     settings.save();
@@ -1563,7 +1682,7 @@ fn load(mut commands: Commands, keys: Res<ButtonInput<KeyCode>>, mut menu: ResMu
     }
     if let Some(world) = menu.preload.take() {
         let m = &*menu;
-        let mode = m.modes().get(m.mode).map_or("conquest", |&i| MODES[i].0);
+        let mode = m.chosen_mode();
         commands.insert_resource(Preloaded { mod_name: m.mods[m.mod_index].clone(), level: m.levels[m.level].name.clone(), mode: mode.into(), world: Some(world) });
     }
     for e in &roots {
@@ -1582,7 +1701,7 @@ fn preload(menu: &mut Menu, fill: &mut Query<&mut Node, With<LoadFill>>, frame: 
     const READ: f32 = 0.1;
     let Some(world) = &menu.preload else {
         let l = &menu.levels[menu.level];
-        let mode = menu.modes().get(menu.mode).map_or("conquest", |&i| MODES[i].0);
+        let mode = menu.chosen_mode();
         let started = bevy::platform::time::Instant::now();
         match bytefield_sim::World::load(&menu.game, &menu.mods[menu.mod_index], &l.name, mode) {
             Ok(w) => {

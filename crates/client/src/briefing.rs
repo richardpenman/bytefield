@@ -1,6 +1,6 @@
 //! The screen after a level loads, before the spawn screen, as the original's multiplayer briefing (`LoadMenu`, `Briefing/MP_briefing_512x512`):
 //! the level's name, the two flags, the game type and the map's, the server's rules, the objectives and the comments, with READY underneath
-//! (or Enter). Positions from the menu's file; compared with the original.
+//! (or Enter). A single player's battle has the original's own, with the map, the story and the objectives of the player's side. Positions from the menu's file; compared with the original.
 //! Level 2: the sim is already running behind it, as on a server. Comes only where the first spawn waits for the player (`--choose`, not `--kit` or a script).
 //! The level's commands it reads (`game.setMultiplayerBriefingObjectives`, `…MapType`) and `game.setLoadPicture` are in `Menu/init.con`, which no `Game` command of ours runs: [`level_menu_arg`].
 
@@ -31,6 +31,19 @@ const COMMENT_WRAP_PITCH: f32 = 8.0;
 /// ask for 492 to 500: a line of 492 stays whole, one of 500 breaks.
 const TEXT_WIDTH: f32 = 496.0;
 const TEXT: Color = Color::WHITE;
+/// A single player's briefing (`LoadMenu`'s `Briefing/SP_briefing_*`), from the menu's file: the panel with the level's map (`Menu/briefing`),
+/// the one with the story, the small one with the objectives; each picture's panel is 368 px of its 512, its text starts at `SP_TEXT`.
+const SP_MAP: (f32, f32) = (30.0, 55.0);
+const SP_STORY: (f32, f32) = (405.0, 55.0);
+const SP_OBJECTIVES: (f32, f32) = (30.0, 455.0);
+const SP_TEXT: (f32, f32) = (10.0, 35.0);
+/// (the objectives' text's box is 320 wide; the story's is not read, the panel's inside is 360)
+const SP_WIDTH: (f32, f32) = (344.0, 320.0);
+/// Where the small panel for READY is: under the story, across from the objectives. (HYPOTHESIS: the original has its loading bar and
+/// PLAY about there, in a screen that comes before the level is loaded.)
+const SP_READY: (f32, f32) = (405.0, 455.0);
+/// Between the lines of `Trebuchet MS8`. HYPOTHESIS: not measured.
+const SP_PITCH: f32 = 13.0;
 
 /// Up until READY. `play::start` sets it for each round.
 #[derive(Resource, Default)]
@@ -170,7 +183,7 @@ fn flag(g: &Game, cache: &mut Cache, images: &mut Assets<Image>, team: usize) ->
     cache.texture(&sim.world.vfs, &format!("menu/Texture/{stem}"), images)
 }
 
-fn setup(mut commands: Commands, windows: Query<&Window>, mut scale: Local<f32>, g: Res<Game>, mut cache: ResMut<Cache>, mut images: ResMut<Assets<Image>>, briefing: Res<Briefing>, old: Query<Entity, With<Screen>>, mut fonts: ResMut<crate::bmfont::BmFonts>, mut made: Local<bool>) {
+fn setup(mut commands: Commands, windows: Query<&Window>, mut scale: Local<f32>, g: Res<Game>, mut cache: ResMut<Cache>, mut images: ResMut<Assets<Image>>, briefing: Res<Briefing>, old: Query<Entity, With<Screen>>, mut fonts: ResMut<crate::bmfont::BmFonts>, mut made: Local<bool>, playing: Option<Res<crate::campaign::Playing>>) {
     // (the lines are wrapped at the window's scale: made again when it changes)
     let s = windows.single().map_or(1.0, |w| (w.width() / 800.0).min(w.height() / 600.0).max(0.1));
     if *made && !g.is_added() && *scale == s {
@@ -193,12 +206,46 @@ fn setup(mut commands: Commands, windows: Query<&Window>, mut scale: Local<f32>,
     // and coop, the map's type, the ticket ratio and the level's text (`layout`). With no map type, GC's levels: «CONQUEST -», as the original.
     let (map_type, third, mode_text) = layout(&world.mode);
     let subtitle = if map_type { format!("{} - {}", t(mode_key(&world.mode)), menu_text("game.setMultiplayerBriefingMapType")) } else { t(mode_key(&world.mode)) }.to_uppercase();
+    // (a single player's battle: the texts for the player's side, the story and then the objectives, with the hint where there is one)
+    let single = playing.and_then(|p| {
+        let side = if p.team == 1 { "Axis" } else { "Allied" };
+        // (a key without a text, as most levels' hints, says nothing)
+        let of = |what: &str| level_menu_arg(&world.vfs, level, &format!("game.set{side}{what}")).map(|k| (t(&k), k)).filter(|(text, k)| !text.eq_ignore_ascii_case(k)).map(|(text, _)| text.trim().to_string()).filter(|t| !t.is_empty());
+        let story = of(if p.battle.is_some() { "Campaign" } else { "Skirmish" })?;
+        Some((story, [of("Objectives"), of("Hints")].into_iter().flatten().collect::<Vec<_>>().join("\n")))
+    });
     let ratio = g.session.sim.modes.conquest.as_ref().map_or(1.0, |c| c.rules.ticket_ratio);
     let third = match third {
         Third::Score => Some(("MULTIPLAYER_BRIEFING_HEADING_4", g.session.sim.rules.score_limit.to_string())),
         Third::Ratio => Some(("MULTIPLAYER_BRIEFING_HEADING_3", format!("{:.0}%", ratio * 100.0))),
         Third::None => None,
     };
+    if let Some((story, objectives)) = single {
+        let map = cache.texture(&world.vfs, &format!("bf1942/levels/{level}/menu/briefing"), &mut images);
+        let mut p = |n: &str| cache.texture(&world.vfs, &format!("menu/Texture/{n}"), &mut images);
+        let (large, small, button) = (p("Briefing/sp_briefing_512x512"), p("Briefing/sp_briefing_small_512x128"), p("Menu/knapp3_N"));
+        let font = fonts.get(&world.vfs, "Trebuchet MS8", &mut images);
+        let wrap = |text: &str, width: f32| font.as_ref().map_or_else(Vec::new, |f| crate::bmfont::wrap(f, text, width, s));
+        let (story, objectives) = (wrap(&story, SP_WIDTH.0), wrap(&objectives, SP_WIDTH.1));
+        commands.spawn((Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() }, GlobalZIndex(11), Screen)).with_children(|c| {
+            let (x, y) = SP_MAP;
+            c.spawn((node(x, y, 512.0, 512.0), image(large.clone())));
+            c.spawn((node(x + 4.0, y + 27.0, 512.0, 512.0), image(map)));
+            c.spawn(line("standard6", level_title(&lex, level), Color::BLACK, x + 10.0, y + 8.0, 340.0, Justify::Left));
+            let (x, y) = SP_READY;
+            c.spawn((node(x, y, 512.0, 128.0), image(small.clone())));
+            c.spawn((node(x + 129.0, y + 55.0, 128.0, 128.0), image(button), Ready));
+            c.spawn(line("standard6", heading(&lex, "MULTIPLAYER_BRIEFING_READY"), TEXT, x + 129.0, y + 61.0, READY.2, Justify::Center));
+            for ((x, y), panel, h, key, lines, width) in [(SP_STORY, large, 512.0, "BRIEFING_HEADING", story, SP_WIDTH.0), (SP_OBJECTIVES, small, 128.0, "BRIEFING_OBJECTIVES_HEADING", objectives, SP_WIDTH.1)] {
+                c.spawn((node(x, y, 512.0, h), image(panel)));
+                c.spawn(line("standard6", t(key), Color::BLACK, x + 10.0, y + 8.0, 340.0, Justify::Left));
+                for (i, l) in lines.into_iter().enumerate() {
+                    c.spawn(line("Trebuchet MS8", l, TEXT, x + SP_TEXT.0, y + SP_TEXT.1 + SP_PITCH * i as f32, width, Justify::Left));
+                }
+            }
+        });
+        return;
+    }
     let mut p = |n: &str| cache.texture(&world.vfs, &format!("menu/Texture/{n}"), &mut images);
     let (panel, bar, button) = (p("Briefing/mp_briefing_512x512"), p("Ingame/respawn/ingame_respawn_long_512x64"), p("Menu/knapp3_N"));
     let flags = [flag(&g, &mut cache, &mut images, 0), flag(&g, &mut cache, &mut images, 1)];
@@ -216,7 +263,6 @@ fn setup(mut commands: Commands, windows: Query<&Window>, mut scale: Local<f32>,
         c.spawn(line("standard6", t("MULTIPLAYER_BRIEFING_VS"), Color::BLACK, x + 215.0, y + 34.5, 80.0, Justify::Center));
         c.spawn(line("Trebuchet MS11 - Latin", subtitle, Color::BLACK, x + 4.0, y + 58.0, 504.0, Justify::Center));
         // the server's rules (`Sim::rules`; on a server of ours, the snapshot's): FRIENDLY FIRE is the soldiers' share, the slider's
-        // TODO: `SINGLEPLAYER_NR_OF_LIVES` instead of the ratio in a campaign.
         let rules = &g.session.sim.rules;
         let nose_cam = t(if rules.server.nose_cam { "INFO_MENU_ON" } else { "INFO_MENU_OFF" });
         let rows = [Some(("MULTIPLAYER_BRIEFING_HEADING_1", format!("{:.0}%", rules.server.friendly_fire_percent()))), Some(("MULTIPLAYER_BRIEFING_HEADING_2", nose_cam)), third];

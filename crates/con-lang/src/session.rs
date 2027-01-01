@@ -176,7 +176,8 @@ pub fn game_play_mode(mode: &str) -> &'static str {
     match mode.to_lowercase().as_str() {
         "ctf" => "GPM_CTF",
         "tdm" => "GPM_TDM",
-        "coop" => "GPM_COOP",
+        // (HYPOTHESIS: a single player's battle is the cooperative game's mode: both run the level's `SinglePlayer/` files)
+        "coop" | "singleplayerallied" | "singleplayeraxis" => "GPM_COOP",
         "objectivemode" => "GPM_OBJECTIVEMODE",
         _ => "GPM_CQ",
     }
