@@ -472,28 +472,33 @@ impl Projectile {
     /// What a line of sight meets first: start → start + dir
     /// against what [`Projectile::collide`] tests (the objects, the movers but `skip`, the terrain); the point.
     pub fn sight(terrain: &dyn Terrain, obstacles: Obstacles<'_>, vehicles: &[Vehicle], start: V3, dir: V3, skip: Option<usize>) -> Option<V3> {
-        let mut best: Option<(f32, V3)> = None;
-        let mut take = |p: V3| {
+        Self::sight_on(terrain, obstacles, vehicles, start, dir, skip.as_slice()).map(|(p, _)| p)
+    }
+
+    /// As [`Projectile::sight`], leaving out several movers, and with the mover it meets (`None`: an object or the terrain).
+    pub fn sight_on(terrain: &dyn Terrain, obstacles: Obstacles<'_>, vehicles: &[Vehicle], start: V3, dir: V3, skip: &[usize]) -> Option<(V3, Option<usize>)> {
+        let mut best: Option<(f32, V3, Option<usize>)> = None;
+        let mut take = |p: V3, on: Option<usize>| {
             let d2 = len2(sub(p, start));
             if best.is_none_or(|b| d2 < b.0) {
-                best = Some((d2, p));
+                best = Some((d2, p, on));
             }
         };
         for o in obstacles.iter().filter(|o| !o.projectiles_pass && segment_near_sphere(start, dir, o.center, o.radius + 1.0)) {
             let Some(mesh) = obstacle::pick_lod(&o.lods, 1) else { continue };
             if let Some(h) = obstacle::segment_on_skipping(mesh, &o.rows, o.pos, o.scale, start, dir, false, Some(NON_SOLID_MATERIAL)) {
-                take(h.point);
+                take(h.point, None);
             }
         }
-        for (_, v) in vehicles.iter().enumerate().filter(|(i, v)| v.in_world() && skip != Some(*i) && segment_near_sphere(start, dir, v.craft.body.pos, v.radius + 1.0)) {
+        for (i, v) in vehicles.iter().enumerate().filter(|(i, v)| v.in_world() && !skip.contains(i) && segment_near_sphere(start, dir, v.craft.body.pos, v.radius + 1.0)) {
             for (h, _) in mover_segment(v, start, dir) {
-                take(h.point);
+                take(h.point, Some(i));
             }
         }
         if let Some((p, _)) = terrain.segment(start, dir) {
-            take(p);
+            take(p, None);
         }
-        best.map(|b| b.1)
+        best.map(|b| (b.1, b.2))
     }
 
     /// The projectile's collision handling: what a hit does to it. Water lets it through unless

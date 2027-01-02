@@ -50,6 +50,7 @@ mod messages;
 mod minimap;
 mod model;
 mod movie;
+mod names;
 #[cfg(target_arch = "wasm32")]
 mod page_mouse;
 mod play;
@@ -85,6 +86,8 @@ struct Args {
     team: u32,
     /// a single player's battle's (`--difficulty easy|normal|hard`)
     difficulty: Option<campaign::Difficulty>,
+    /// how far the players' names are seen (`ServerSettings.con`)
+    names: names::Reach,
     kit: usize,
     /// the first spawn waits for the player's choice: `--choose` yes, `--kit` no (None: unless
     /// a script or a screenshot)
@@ -251,6 +254,7 @@ fn parse_args() -> Result<Args, String> {
         choose: if flag("--choose") { Some(true) } else { num("--kit")?.map(|_| false) },
         third_person: flag("--third-person"),
         bots: num("--bots")?.unwrap_or(0) as usize,
+        names: names::Reach::of(std::path::Path::new(&a[0]), a.get(1).filter(|m| !m.starts_with("--")).map_or("bf1942", |m| m.as_str())),
         rules: {
             // the mod's `Settings/ServerSettings.con`, else the game's (the mods ship none); then the options
             let con = bytefield_sim::damage::server_settings_file(std::path::Path::new(&a[0]), a.get(1).filter(|m| !m.starts_with("--")).map_or("bf1942", |m| m.as_str()));
@@ -484,6 +488,7 @@ fn launch(mut args: Args, sp: &mut Spawn, preloaded: Option<Box<World>>) -> Resu
         }
         None => None,
     };
+    commands.insert_resource(args.names);
     movie::set_game(&args.game, &args.mod_name);
     // without `--mode`: conquest, or the first mode the level has when it has no conquest (GC_DeathStar
     // only brings `objectivemode`: in conquest its round ended at once)
@@ -701,7 +706,7 @@ fn main() {
     }
     app.add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }).set(TaskPoolPlugin { task_pool_options: pools }).set(userlog::plugin()).set(bevy::render::RenderPlugin { synchronous_pipeline_compilation: scripted, ..default() }))
         .add_plugins((tickets::TicketsPlugin, bmfont::BmFontPlugin, campaign::CampaignPlugin, hit_mark::HitMarkPlugin))
-        .add_plugins(messages::MessagesPlugin)
+        .add_plugins((messages::MessagesPlugin, names::NamesPlugin))
         .add_plugins((play::PlayPlugin, sound::SoundPlugin, hud::HudPlugin, minimap::MinimapPlugin, respawn::RespawnPlugin, briefing::BriefingPlugin, menu::MenuPlugin, gauges::GaugesPlugin, submarine::SubmarinePlugin, artview::ArtViewPlugin, hit_flash::HitFlashPlugin, debug::DebugPlugin, navview::NavViewPlugin, movie::MoviePlugin, flags::FlagsPlugin));
     // (the shaders before their materials: these load them as they are added)
     // (imported by the others, loaded for good)
