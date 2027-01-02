@@ -120,6 +120,15 @@ impl Difficulty {
         ["bots:rookie", "bots", "bots:veteran"][self as usize]
     }
 
+    /// Gives the bots of `sim` their mind for this, after `enable_bots`.
+    pub fn set_minds(self, sim: &mut bytefield_sim::Sim, level: &str) {
+        if self != Difficulty::Normal {
+            for team in [1, 2] {
+                sim.set_minds(team, bytefield_sim::bots::mind(self.mind(), level, 0));
+            }
+        }
+    }
+
     pub fn tickets_per_death(self) -> i32 {
         [1, 2, 3][self as usize]
     }

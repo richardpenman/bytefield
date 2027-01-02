@@ -87,6 +87,8 @@ enum Act {
     Bots(i32),
     FriendlyFire(i32),
     Difficulty(i32),
+    /// the bots' skills where a game is created, a step harder or easier
+    Skill(i32),
     Start,
     Volume(i32),
     Lang(i32),
@@ -162,6 +164,7 @@ pub struct Menu {
     friendly_fire: u32,
     /// a single player's
     difficulty: crate::campaign::Difficulty,
+    bot_skill: crate::campaign::Difficulty,
     /// the single player campaign, as the settings have it
     campaign: crate::campaign::Progress,
     /// the battle the debriefing is of
@@ -239,6 +242,8 @@ pub struct Chosen {
     pub friendly_fire: u32,
     /// of a single player's battle
     pub difficulty: Option<crate::campaign::Difficulty>,
+    /// any other round's bots' skills
+    pub bot_skill: Option<crate::campaign::Difficulty>,
     /// join this server instead (`host[:port]`)
     pub connect: Option<String>,
 }
@@ -481,6 +486,7 @@ impl Menu {
             bots: settings.bots,
             friendly_fire: settings.friendly_fire,
             difficulty: settings.difficulty,
+            bot_skill: settings.bot_skill,
             campaign: settings.campaign.clone(),
             outcome: None,
             page,
@@ -1288,6 +1294,9 @@ fn create_game(s: &mut ChildSpawnerCommands, m: &mut Menu, images: &mut Assets<I
         // (the mod is the one the menu is in: CUSTOM GAME)
         settings.remove(0);
         settings.insert(1, (t(m, "SINGLEPLAYER_DIFFICULTY"), t(m, m.difficulty.key()), Act::Difficulty(-1), Act::Difficulty(1)));
+    } else {
+        // (a slider in the original too, AI SKILLS; here the three steps a single player's DIFFICULTY has)
+        settings.insert(3, (t(m, "SINGLEPLAYER_AI_SKILLS"), t(m, m.bot_skill.key()), Act::Skill(-1), Act::Skill(1)));
     }
     // (a campaign's side is for all its battles)
     let fixed = m.page == Page::Campaign && m.campaign.begun();
@@ -1486,6 +1495,7 @@ fn buttons(
         }
         Act::Bots(d) => m.bots = (m.bots as i32 + d).clamp(0, MAX_BOTS as i32) as u32,
         Act::Difficulty(d) => m.difficulty = m.difficulty.step(d),
+        Act::Skill(d) => m.bot_skill = m.bot_skill.step(d),
         Act::FriendlyFire(d) => m.friendly_fire = (m.friendly_fire as i32 + d).clamp(0, 100) as u32,
         Act::Replay | Act::Next | Act::Done => {
             if let Some(o) = m.outcome.take() {
@@ -1801,7 +1811,7 @@ fn load(mut commands: Commands, keys: Res<ButtonInput<KeyCode>>, mut menu: ResMu
         settings.last_server = a.clone();
         settings.team = m.team;
         commands.remove_resource::<crate::campaign::Playing>();
-        commands.insert_resource(Chosen { mod_name: String::new(), level: String::new(), mode: String::new(), team: m.team, bots: 0, friendly_fire: m.friendly_fire, difficulty: None, connect: Some(a),
+        commands.insert_resource(Chosen { mod_name: String::new(), level: String::new(), mode: String::new(), team: m.team, bots: 0, friendly_fire: m.friendly_fire, difficulty: None, bot_skill: None, connect: Some(a),
         });
     } else {
         let l = &m.levels[m.level];
@@ -1814,9 +1824,10 @@ fn load(mut commands: Commands, keys: Res<ButtonInput<KeyCode>>, mut menu: ResMu
             commands.insert_resource(crate::campaign::Playing::new(battle, m.side()));
         } else {
             commands.remove_resource::<crate::campaign::Playing>();
+            settings.bot_skill = m.bot_skill;
             (settings.last_mod, settings.last_level, settings.last_mode, settings.team, settings.bots, settings.friendly_fire) = (m.mods[m.mod_index].clone(), l.name.clone(), mode.into(), m.team, m.bots, m.friendly_fire);
         }
-        commands.insert_resource(Chosen { mod_name: m.mods[m.mod_index].clone(), level: l.name.clone(), mode: mode.into(), team: m.side(), bots: m.bots as usize, friendly_fire: m.friendly_fire, difficulty: m.single().then_some(m.difficulty), connect: None,
+        commands.insert_resource(Chosen { mod_name: m.mods[m.mod_index].clone(), level: l.name.clone(), mode: mode.into(), team: m.side(), bots: m.bots as usize, friendly_fire: m.friendly_fire, difficulty: m.single().then_some(m.difficulty), bot_skill: (!m.single()).then_some(m.bot_skill), connect: None,
         });
     }
     settings.save();

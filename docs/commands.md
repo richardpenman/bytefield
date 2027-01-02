@@ -71,6 +71,7 @@ scripts/bytefield data/game bf1942 El_Alamein                       # conquest w
 scripts/bytefield data/game bf1942 El_Alamein --team 2 --bots 16
 scripts/bytefield data/game bf1942 El_Alamein --team 0 --bots 15         # `--team 0`: whichever side comes up (like the original, by count); the bots are split the same way
 scripts/bytefield data/game bf1942 Berlin --mode coop
+scripts/bytefield data/game bf1942 Berlin --mode coop --bot-skill hard   # the bots of both sides: easy, normal or hard (CREATE GAME's AI SKILLS)
 scripts/bytefield data/game bf1942 Berlin --mode singleplayerallied --team 2 --bots 16 --difficulty hard   # a single player's battle (singleplayeraxis with --team 1): easy, normal or hard
 scripts/bytefield bf1942 Wake                  # without the folder: the one in content.cfg or one found on its own (if the first argument is not a folder, it is the mod)
 BYTEFIELD_SCORE_LIMIT=3 scripts/bytefield data/game bf1942 El_Alamein --mode ctf   # capture the flag (whoever reaches 3 wins)

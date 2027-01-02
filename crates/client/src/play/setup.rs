@@ -17,6 +17,8 @@ pub struct Setup {
     pub bots: usize,
     /// a single player's battle's: the bots' skills, the tickets the player's death costs and the sides' sizes
     pub difficulty: Option<crate::campaign::Difficulty>,
+    /// the bots' skills in any other round (CREATE GAME's AI SKILLS): theirs alone, on both sides
+    pub bot_skill: Option<crate::campaign::Difficulty>,
     /// friendly fire and the nose camera, in a round of one's own (on a server, its: the snapshot carries them)
     pub rules: bytefield_sim::damage::ServerRules,
     /// `--welcome`'s lines (on a server, its `Welcome`'s)
@@ -104,10 +106,8 @@ pub fn start(s: Setup, commands: &mut Commands) {
         // (timed: in a browser, with no disk to cache them on, their navigation mesh and cover points are made at each load)
         let started = bevy::platform::time::Instant::now();
         sim.enable_bots();
-        if let Some(d) = s.difficulty.filter(|d| *d != crate::campaign::Difficulty::Normal) {
-            for team in [1, 2] {
-                sim.set_minds(team, bytefield_sim::bots::mind(d.mind(), &s.world.level.name, 0));
-            }
+        if let Some(d) = s.difficulty.or(s.bot_skill) {
+            d.set_minds(&mut sim, &s.world.level.name);
         }
         // to film a mind against another (as `tournament3 --a --b`): BYTEFIELD_MINDS="1=bots:cover-fight;2=bots"
         if let Ok(v) = std::env::var("BYTEFIELD_MINDS") {
