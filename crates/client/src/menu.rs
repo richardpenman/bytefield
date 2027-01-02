@@ -48,6 +48,8 @@ pub enum Page {
     Skirmish,
     /// after a single player's battle, how it went (`Menu::outcome`)
     Debriefing,
+    /// after the campaign's last battle: who won it
+    CampaignOver,
     Multiplayer,
     CreateGame,
     /// the mods (`CustomGameMenu`): one is picked and activated, and the menu is that mod's
@@ -293,8 +295,11 @@ fn step_act(name: &str) -> Option<Act> {
         "replay" => Act::Replay,
         "difficulty+" => Act::Difficulty(1),
         "difficulty-" => Act::Difficulty(-1),
+        "skill+" => Act::Skill(1),
+        "skill-" => Act::Skill(-1),
         "next" => Act::Next,
         "done" => Act::Done,
+        "campaign-over" => Act::Go(Page::CampaignOver),
         "create" => Act::Go(Page::CreateGame),
         "custom" => Act::Go(Page::CustomGame),
         "mod+" => Act::PickMod(usize::MAX),
@@ -553,7 +558,7 @@ impl Menu {
 
     /// The debriefing is shown: it has its own music.
     pub fn debriefing(&self) -> bool {
-        self.page == Page::Debriefing
+        matches!(self.page, Page::Debriefing | Page::CampaignOver)
     }
 
     pub fn mod_name(&self) -> &str {
@@ -726,20 +731,24 @@ fn build(mut commands: Commands, mut menu: ResMut<Menu>, settings: Res<Settings>
             let single = matches!(page, Page::Singleplayer | Page::Campaign | Page::Skirmish);
             let opts = matches!(page, Page::Options | Page::Video | Page::Effects | Page::Controls);
             // (the debriefing is a screen of its own, without the bar: `LoadMenu`)
-            let bar = page != Page::Debriefing;
+            let bar = !m.debriefing();
             if bar {
                 button(s, 4.0, 4.0, say(&m.lexicon, "MENU_SINGLEPLAY"), Act::Go(Page::Singleplayer), &knapp, single);
                 button(s, 112.0, 4.0, multiplay, Act::Go(Page::Multiplayer), &knapp, multi);
                 button(s, 220.0, 4.0, options, Act::Go(Page::Options), &knapp, opts);
                 button(s, 436.0, 4.0, exit, Act::Ask(Ask::Exit), &knapp, false);
             }
-            if !bar {
+            if page == Page::CampaignOver {
+                campaign_over(s, m, &mut images);
+                let (bx, by) = DEBRIEFING_BAR;
+                button(s, bx + 200.0, by + 7.0, say(&m.lexicon, "DEBRIEFING_DONE"), Act::Go(Page::Campaign), &knapp3, false);
+            } else if !bar {
                 debriefing(s, m, &mut images, &mut fonts);
                 let (bx, by) = DEBRIEFING_BAR;
                 let mut acts = vec![(10.0, "DEBRIEFING_DONE", Act::Done), (200.0, "DEBRIEFING_REPLAY", Act::Replay)];
-                // (an instant battle has no next one, nor the campaign after its last)
-                if m.outcome.as_ref().is_some_and(|o| o.battle.is_some()) && !m.campaign.over() {
-                    acts.push((390.0, "DEBRIEFING_CONTINUE", Act::Next));
+                // (an instant battle has no next one; after the campaign's last comes who won it)
+                if m.outcome.as_ref().is_some_and(|o| o.battle.is_some()) {
+                    acts.push((390.0, "DEBRIEFING_CONTINUE", if m.campaign.over() { Act::Go(Page::CampaignOver) } else { Act::Next }));
                 }
                 for (x, key, act) in acts {
                     button(s, bx + x, by + 7.0, say(&m.lexicon, key), act, &knapp3, false);
@@ -1192,13 +1201,8 @@ fn debriefing(s: &mut ChildSpawnerCommands, m: &mut Menu, images: &mut Assets<Im
     };
     let about = o.rating.text().and_then(|r| crate::briefing::level_menu_arg(&m.vfs, &o.level, &format!("game.set{}Debriefing{r}", if o.team == 1 { "Axis" } else { "Allied" })));
     // (a key without a text says nothing)
-    let mut about = about.map(|k| (t(m, &k), k)).filter(|(text, k)| !text.eq_ignore_ascii_case(k)).map_or(String::new(), |(text, _)| text);
+    let about = about.map(|k| (t(m, &k), k)).filter(|(text, k)| !text.eq_ignore_ascii_case(k)).map_or(String::new(), |(text, _)| text);
     let over = o.battle.is_some() && m.campaign.over();
-    if over {
-        // HYPOTHESIS: won with more than half of the campaign's score
-        let key = format!("DEBRIEFING_{}_{}", side(o.team).to_uppercase(), if m.campaign.standing() > 0.5 { "VICTORY" } else { "DEFEAT" });
-        about = format!("{about}\n\n{}", t(m, &key));
-    }
     let lines = fonts.get(&m.vfs, "Trebuchet MS8", images).map_or_else(Vec::new, |f| crate::bmfont::wrap(&f, about.trim(), 484.0, 1.0));
     let line = |font: &'static str, text: String, color: Color, lx: f32, ly: f32, width: f32, justify: Justify| {
         let mut b = crate::bmfont::BmText::new(font, color, 1.0, width, justify, false);
@@ -1255,6 +1259,18 @@ fn debriefing(s: &mut ChildSpawnerCommands, m: &mut Menu, images: &mut Assets<Im
     if let Some(medal) = MEDALS.get(o.place).filter(|_| o.best.get(o.place).is_some_and(|b| b.score > 0)) {
         s.spawn((at(420.0, 330.0, 32.0, 32.0), picture(m.picture(&format!("Debriefing/medals/{}_XL_{medal}_32x32", side(o.team)), images))));
     }
+}
+
+/// The campaign is over: `LoadMenu`'s four screens, a picture over the whole of it with a line of text 200 from the top. (Their second
+/// text, `DEBRIEFING_…_HISTORIC`, is empty in the game's own lexicon.)
+fn campaign_over(s: &mut ChildSpawnerCommands, m: &mut Menu, images: &mut Assets<Image>) {
+    let (side, won) = (if m.campaign.team == 1 { "Axis" } else { "Allied" }, m.campaign.won());
+    let back = m.picture(&format!("Debriefing/{side}_{}_Camp", if won { "Win" } else { "Lose" }), images);
+    let key = format!("DEBRIEFING_{}_{}", side.to_uppercase(), if won { "VICTORY" } else { "DEFEAT" });
+    let mut line = crate::bmfont::BmText::new("Trebuchet MS8", Color::WHITE, 1.0, W, Justify::Center, false);
+    line.text = text(&m.lexicon, &key).trim().to_string();
+    s.spawn((rect(0.0, 0.0, W, H), BackgroundColor(Color::BLACK), picture(back)));
+    s.spawn((rect(0.0, 200.0, W, 20.0), line));
 }
 
 /// `CreateGameMenu` (in its frame at 10,100): the settings (left), the level's picture and the

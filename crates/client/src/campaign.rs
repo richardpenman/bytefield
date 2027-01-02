@@ -186,6 +186,12 @@ impl Progress {
         self.results.iter().map(worth).sum::<f32>() / self.results.len().max(1) as f32
     }
 
+    /// The campaign, once over, was won.
+    // HYPOTHESIS: with more than half of its score.
+    pub fn won(&self) -> bool {
+        self.standing() > 0.5
+    }
+
     /// Battle `k` was fought for `team`: its result, in place of an earlier one's.
     pub fn fought(&mut self, team: u32, k: usize, r: Rating) {
         self.team = team;
@@ -398,6 +404,8 @@ mod tests {
         assert_eq!(of(&[Rating::Draw]), 0.5);
         assert_eq!(of(&[]), 0.0);
         assert!(!Progress::default().over() && Progress { team: 1, results: vec![Rating::Draw; 16] }.over());
+        let all = |r: Rating| Progress { team: 1, results: vec![r; 16] }.won();
+        assert!(all(Rating::ALL[0].0) && !all(Rating::Draw) && !all(Rating::ALL[6].0));
     }
 
     #[test]
